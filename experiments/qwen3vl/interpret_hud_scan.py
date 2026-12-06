@@ -31,6 +31,9 @@ ELIMINATION_POINTS_RE = re.compile(
 # separate game events. A >1.25 s gap starts a new notification group.
 SIGNAL_GROUP_MAX_GAP_SECONDS = 1.25
 DOWNED_CONTEXT_AFTER_SECONDS = 1.25
+# A broad +/-1.5 s window can reuse one persistent ELIMINATED overlay for
+# multiple kill counters. Require near-simultaneous OCR evidence instead.
+ELIMINATION_SUPPORT_WINDOW_SECONDS = 0.30
 
 
 def normalize(text: str) -> str:
@@ -199,13 +202,31 @@ def group_signal_reads(
                 clusters[-1].append(read)
 
         for index, cluster in enumerate(clusters, start=1):
-            values = sorted({
-                str(read["signal_value"]) for read in cluster
-            })
+            value_counts: dict[str, int] = {}
+            for read in cluster:
+                value = str(read["signal_value"])
+                value_counts[value] = value_counts.get(value, 0) + 1
+            values = sorted(value_counts, key=lambda value: (int(value) if value.isdigit() else value))
+            highest_count = max(value_counts.values())
+            dominant_values = sorted(
+                value for value, count in value_counts.items()
+                if count == highest_count
+            )
+            dominant_value = (
+                int(dominant_values[0]) if len(dominant_values) == 1
+                and dominant_values[0].isdigit()
+                else dominant_values[0] if len(dominant_values) == 1
+                else None
+            )
             result.append({
                 "group_id": f"{id_prefix.get(signal_type, signal_type.upper())}-{index:03d}",
                 "signal_type": signal_type,
-                "signal_value": values[0] if len(values) == 1 else values,
+                "signal_value": dominant_value,
+                "observed_values": [
+                    int(value) if value.isdigit() else value for value in values
+                ],
+                "value_read_counts": value_counts,
+                "value_ambiguous": len(dominant_values) != 1,
                 "first_seen_seconds": cluster[0]["time_seconds"],
                 "last_seen_seconds": cluster[-1]["time_seconds"],
                 "read_count": len(cluster),
@@ -293,7 +314,8 @@ def interpret_records(records: list[dict[str, Any]], window_id: str = "W07") -> 
         first_seen = group["first_seen_seconds"]
         supporting = [
             row for row in elimination_reads
-            if abs(row["time_seconds"] - first_seen) <= 1.5
+            if abs(row["time_seconds"] - first_seen)
+            <= ELIMINATION_SUPPORT_WINDOW_SECONDS
         ]
         previous = counter_groups[index - 1] if index > 0 else None
         progression = None
@@ -320,7 +342,7 @@ def interpret_records(records: list[dict[str, Any]], window_id: str = "W07") -> 
             status = "strong_candidate"
             rationale = (
                 "Contador ordinal de kill acompanhado por leitura OCR explícita "
-                "de ELIMINATED/ELIMINATION num intervalo de 1,5 s."
+                "de ELIMINATED/ELIMINATION na mesma observação ou até 0,30 s."
             )
         else:
             status = "counter_only_review_required"
