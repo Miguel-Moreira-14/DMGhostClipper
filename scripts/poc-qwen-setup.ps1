@@ -45,6 +45,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Erro de sintaxe no executor da PoC.' }
 if ($LASTEXITCODE -ne 0) { throw 'Os testes isolados da PoC falharam; o modelo não será descarregado.' }
 
 $tags = Invoke-RestMethod -Uri "$ollama/api/tags" -TimeoutSec 10
+$gemma = $tags.models | Where-Object { $_.name -eq 'gemma3:4b' } | Select-Object -First 1
+if (-not $gemma) { throw 'Gemma 3 4B não está instalado. Para evitar um download Qwen sem comparação, a PoC foi interrompida antes do pull.' }
+$gemmaShow = Invoke-RestMethod -Method Post -Uri "$ollama/api/show" -ContentType 'application/json' -Body (@{model='gemma3:4b'} | ConvertTo-Json)
+if ($gemmaShow.capabilities -notcontains 'vision') { throw 'Gemma 3 4B instalado não declara visão. Comparação emparelhada indisponível; download Qwen não iniciado.' }
 $prefix = $model + ':'
 $exists = @($tags.models | Where-Object { $_.name -eq $model -or $_.name.StartsWith($prefix) }).Count -gt 0
 if (-not $exists) {
