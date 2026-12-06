@@ -500,10 +500,9 @@ def generate_review() -> Path:
     rng = random.SystemRandom()
     keymap: dict[str, str] = {}
     cards = []
-    serial = 0
-    for row in rows:
-        serial += 1
-        blind_id = f"X{serial:03d}"
+    blind_ids = [f"X{i:03d}" for i in range(1, len(rows) + 1)]
+    rng.shuffle(blind_ids)
+    for row, blind_id in zip(rows, blind_ids):
         keymap[blind_id] = row["model_key"]
         window = frame_by_id[row["window_id"]]
         images = "".join(f'<img src="frames/{html.escape(window["window_id"])}/{html.escape(Path(frame["file"]).name)}" alt="Frame {frame["index"]}">'
