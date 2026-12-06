@@ -18,4 +18,6 @@ Duas repetições por modelo/janela: 48 chamadas máximas. Temperatura 0, contex
 Validação JSON e índices separada da avaliação factual. Revisão cega correto/incerto/errado, sem pedir timestamps. Sem revisão humana, apenas compatibilidade técnica/consistência; nunca declarar precisão ou recall. Sem integração com a Fase 4.
 
 ## Instalação
-Consultar `scripts/poc-qwen-setup.ps1`. Requer 10 GB livres. Cria um venv independente e instala apenas dependências da PoC. Download do modelo através do Ollama apenas após verificar endpoint e modelo existente. Não atualiza drivers nem Ollama.
+Consultar `scripts/poc-qwen-setup.ps1`. Requer 2 GB livres na unidade do projeto e 10 GB na unidade de armazenamento de modelos Ollama. Cria um venv independente e instala apenas dependências da PoC. Antes do download Qwen, verifica que `gemma3:4b` está instalado e declara visão. Não atualiza drivers nem Ollama. Os testes unitários e a compilação sintática são executados antes de qualquer download Qwen.
+
+Depois de abrir `output/review.html` e exportar a avaliação, copiar o ficheiro exportado para `output/review-results.json`; o comando `report` gera `report-summary.json` e `report.md`.
