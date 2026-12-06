@@ -379,6 +379,7 @@ def scan(
     completed_scan = False
     last_frame = -1
     frame_hashes: dict[Path, str] = {}
+    progress_interval = 8 if profile == "standard" else 40
 
     try:
         with jsonl.open("a", encoding="utf-8", buffering=1) as stream:
@@ -449,7 +450,7 @@ def scan(
                             "updated_at_epoch": time.time(),
                         },
                     )
-                if (index + 1) % 8 == 0 or index + 1 == len(frames):
+                if (index + 1) % progress_interval == 0 or index + 1 == len(frames):
                     print(
                         f"OCR {index + 1}/{len(frames)} frames; "
                         f"{len(completed)}/{total_tasks} leituras guardadas",
