@@ -12,7 +12,7 @@ VOD: seis janelas — três uniformes, duas escolhidas por diferença visual sim
 A extração também cria um excerto H.264/AAC local de aproximadamente 12 segundos por janela para revisão humana. As imagens, excertos e respostas ficam na pasta de saída da experiência e não são enviados para a rede.
 
 ## Inferência e orçamento
-Duas repetições por modelo/janela: 48 chamadas máximas. Temperatura 0, contexto 8192, máximo 800 tokens e concorrência 1. Os controlos adicionais até ao limite total de 56 ficam reservados e não são executados automaticamente nesta versão.
+Duas repetições por modelo/janela: 48 chamadas máximas. Temperatura 0, contexto 16384, máximo 1200 tokens e concorrência 1. O primeiro ensaio com contexto 8192 consumiu 7946–7960 tokens na entrada e deixou apenas 232–246 tokens para gerar a resposta, com truncagem. A nova tentativa preserva os resultados antigos numa pasta separada, mantém os sete frames originais e executa primeiro um piloto emparelhado de duas chamadas em W07. A execução completa só deve começar se Qwen e Gemma devolverem JSON válido e sem truncagem no piloto. Os controlos adicionais até ao limite total de 56 ficam reservados e não são executados automaticamente.
 
 ## Avaliação
 Validação JSON e índices separada da avaliação factual. Revisão cega correto/incerto/errado, sem pedir timestamps. Sem revisão humana, apenas compatibilidade técnica/consistência; nunca declarar precisão ou recall. Sem integração com a Fase 4.
