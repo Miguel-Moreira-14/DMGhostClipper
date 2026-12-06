@@ -93,8 +93,16 @@ def classify_group(
             int(item.get("frame") or 0),
         ),
     )
+    # Accept both already-classified frame records and raw Qwen review
+    # records. Tests and callers may pass the latter directly.
+    frame_signals = [
+        item.get("signals")
+        if isinstance(item.get("signals"), dict)
+        else classify_frame(item)["signals"]
+        for item in ordered
+    ]
     signals = {
-        name: any(item["signals"].get(name, False) for item in ordered)
+        name: any(item_signals.get(name, False) for item_signals in frame_signals)
         for name in PATTERNS
     }
 
