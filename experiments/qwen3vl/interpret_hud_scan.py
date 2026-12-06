@@ -38,26 +38,38 @@ def load_json(path: Path) -> Any:
 def source_clip_offset(window_id: str) -> dict[str, Any]:
     manifest_path = OUT / "manifest.json"
     frames_path = OUT / "frames.json"
-    if not manifest_path.is_file() or not frames_path.is_file():
-        return {}
-    manifest = load_json(manifest_path)
-    frames = load_json(frames_path)
-    window = next((item for item in frames if item.get("window_id") == window_id), None)
-    if not window:
-        return {}
-    source = next((item for item in manifest.get("sources", [])
-                   if item.get("id") == window.get("source_id")), None)
-    if not source:
-        return {}
-    duration = float(source["duration_seconds"])
-    span = min(12.0, max(0.1, duration - 0.1))
-    start = max(0.0, min(duration - span, float(window["center"]) - span / 2))
-    return {
-        "source_id": source["id"],
-        "source_filename": source.get("filename"),
-        "source_path": source.get("path"),
-        "source_clip_offset_seconds": round(start, 3),
-    }
+    if manifest_path.is_file() and frames_path.is_file():
+        manifest = load_json(manifest_path)
+        frames = load_json(frames_path)
+        window = next((item for item in frames if item.get("window_id") == window_id), None)
+        if window:
+            source = next((item for item in manifest.get("sources", [])
+                           if item.get("id") == window.get("source_id")), None)
+            if source:
+                duration = float(source["duration_seconds"])
+                span = min(12.0, max(0.1, duration - 0.1))
+                start = max(0.0, min(duration - span, float(window["center"]) - span / 2))
+                return {
+                    "source_id": source["id"],
+                    "source_filename": source.get("filename"),
+                    "source_path": source.get("path"),
+                    "source_clip_offset_seconds": round(start, 3),
+                }
+
+    # For a full, standalone clip scan, OCR timestamps already use the source
+    # clip's own clock: its offset is zero.
+    scan_summary = OUT / "hud-scan" / "summary.json"
+    if scan_summary.is_file():
+        summary = load_json(scan_summary)
+        source_path = summary.get("source_video")
+        if source_path:
+            return {
+                "source_id": "standalone_input",
+                "source_filename": Path(source_path).name,
+                "source_path": source_path,
+                "source_clip_offset_seconds": 0.0,
+            }
+    return {}
 
 
 def interpret_records(records: list[dict[str, Any]], window_id: str = "W07") -> dict[str, Any]:
