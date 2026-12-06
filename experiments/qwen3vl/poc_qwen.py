@@ -182,6 +182,9 @@ def select_windows(manifest: dict[str, Any]) -> dict[str, Any]:
             "windows": [{"window_id": f"W{i+1:02d}", **window} for i, window in enumerate(windows)]}
 
 def extract_windows(manifest: dict[str, Any], selection: dict[str, Any]) -> list[dict[str, Any]]:
+    for item in manifest["sources"]:
+        if digest(Path(item["path"])) != item["sha256"]:
+            raise RuntimeError(f"Hash do original mudou antes da extração: {item['filename']}")
     sources = {item["id"]: item for item in manifest["sources"]}
     results = []
     for window in selection["windows"]:
@@ -199,8 +202,22 @@ def extract_windows(manifest: dict[str, Any], selection: dict[str, Any]) -> list
             frames.append({"index": index, "pts_seconds": stamp,
                            "file": str(target.relative_to(OUT)).replace("\\", "/"),
                            "sha256": digest(target), "size_bytes": target.stat().st_size})
+        clip = OUT / "review-clips" / f"{window['window_id']}.mp4"
+        clip.parent.mkdir(parents=True, exist_ok=True)
+        encoded = run_ffmpeg(["-y", "-protocol_whitelist", "file,pipe", "-ss", f"{start:.3f}",
+                              "-i", str(source), "-t", f"{span:.3f}", "-map", "0:v:0", "-map", "0:a:0?",
+                              "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+                              "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
+                              "-movflags", "+faststart", str(clip)], 300)
+        if encoded.returncode or not clip.is_file() or clip.stat().st_size == 0:
+            raise RuntimeError(f"Falha ao criar excerto local de revisão para {window['window_id']}: {encoded.stderr[-800:]}")
         results.append({"window_id": window["window_id"], "source_id": window["source_id"],
-                        "center": window["center"], "reason": window["reason"], "frames": frames})
+                        "center": window["center"], "reason": window["reason"], "frames": frames,
+                        "review_clip": str(clip.relative_to(OUT)).replace("\\", "/"),
+                        "review_clip_sha256": digest(clip)})
+    for item in manifest["sources"]:
+        if digest(Path(item["path"])) != item["sha256"]:
+            raise RuntimeError(f"Hash do original mudou durante a extração: {item['filename']}")
     return results
 
 def request_json(method: str, path: str, payload: dict | None = None, timeout: float = 240) -> dict[str, Any]:
@@ -233,20 +250,43 @@ def validate_payload(obj: Any) -> list[str]:
         return ["root_not_object"]
     if obj.get("perspective") not in {"own_gameplay", "killcam", "spectator", "own_death", "unknown"}:
         errors.append("invalid_perspective")
-    for group, index_key in (("observations", "frame_indices"), ("proposals", "evidence_indices")):
-        rows = obj.get(group)
-        if not isinstance(rows, list):
-            errors.append(f"{group}_not_array")
+    observations = obj.get("observations")
+    proposals = obj.get("proposals")
+    if not isinstance(observations, list) or len(observations) > 12:
+        errors.append("observations_not_valid_array")
+        observations = []
+    if not isinstance(proposals, list) or len(proposals) > 8:
+        errors.append("proposals_not_valid_array")
+        proposals = []
+    for row in observations:
+        if not isinstance(row, dict):
+            errors.append("observation_not_object")
             continue
-        for row in rows:
-            if not isinstance(row, dict):
-                errors.append(f"{group}_row_not_object")
-                continue
-            indices = row.get(index_key)
-            if not isinstance(indices, list) or not indices:
-                errors.append(f"{group}_missing_indices")
-            elif any(type(i) is not int or i < 0 or i > 6 for i in indices):
-                errors.append(f"{group}_invalid_indices")
+        indices = row.get("frame_indices")
+        if not isinstance(indices, list) or not indices:
+            errors.append("observations_missing_indices")
+        elif any(type(i) is not int or i < 0 or i > 6 for i in indices) or len(set(indices)) != len(indices):
+            errors.append("observations_invalid_indices")
+        if not isinstance(row.get("region"), str) or not isinstance(row.get("description"), str):
+            errors.append("observations_invalid_text_fields")
+        if row.get("literal_text") is not None and not isinstance(row.get("literal_text"), str):
+            errors.append("observations_invalid_literal_text")
+    allowed = {"kill", "double_kill", "triple_kill", "team_wipe", "intense_combat", "clutch", "victory", "funny", "unknown"}
+    for row in proposals:
+        if not isinstance(row, dict):
+            errors.append("proposal_not_object")
+            continue
+        indices = row.get("evidence_indices")
+        if not isinstance(indices, list) or not indices:
+            errors.append("proposals_missing_indices")
+        elif any(type(i) is not int or i < 0 or i > 6 for i in indices) or len(set(indices)) != len(indices):
+            errors.append("proposals_invalid_indices")
+        if row.get("category") not in allowed:
+            errors.append("proposals_invalid_category")
+        if not isinstance(row.get("actor"), str) or not isinstance(row.get("uncertainty"), str):
+            errors.append("proposals_invalid_text_fields")
+        if not isinstance(row.get("contradictions"), list) or any(not isinstance(x, str) for x in row.get("contradictions", [])):
+            errors.append("proposals_invalid_contradictions")
     return errors
 
 def resource_snapshot() -> dict[str, Any]:
@@ -409,23 +449,23 @@ def generate_review() -> Path:
         blind_id = f"X{serial:03d}"
         keymap[blind_id] = row["model_key"]
         window = frame_by_id[row["window_id"]]
-        images = "".join(f'<img src="frames/{html.escape(item["window_id"])}/{html.escape(Path(frame["file"]).name)}" alt="Frame {frame["index"]}">'
+        images = "".join(f'<img src="frames/{html.escape(window["window_id"])}/{html.escape(Path(frame["file"]).name)}" alt="Frame {frame["index"]}">'
                          for frame in window["frames"])
+        video = f'<video controls preload="metadata" src="{html.escape(window["review_clip"])}"></video>'
         payload = html.escape(json.dumps(row["response"], ensure_ascii=False, indent=2))
         cards.append(f"""<section><h2>{row["window_id"]} · repetição {row["repeat"]} · {blind_id}</h2>
-<div class="frames">{images}</div><details><summary>Observações e propostas</summary><pre>{payload}</pre></details>
+{video}<div class="frames">{images}</div><details><summary>Observações e propostas</summary><pre>{payload}</pre></details>
 <label>Classificação global <select data-id="{blind_id}"><option value="">Por avaliar</option><option value="correto">Correto</option><option value="incerto">Incerto</option><option value="errado">Errado</option></select></label></section>""")
-    # Randomise the order so adjacent labels do not systematically reveal a model.
     rng.shuffle(cards)
     write_json(OUT / "blind-key.json", keymap)
     page = """<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Revisão cega — DMGhost</title><style>
 body{font:15px system-ui;max-width:1200px;margin:2rem auto;padding:0 1rem;background:#151515;color:#eee}
 section{border:1px solid #555;border-radius:8px;padding:1rem;margin:1rem 0;background:#202020}
-.frames{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}.frames img{width:100%;height:auto;object-fit:contain;background:#080808}
+video{width:100%;max-height:420px;background:#000}.frames{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}.frames img{width:100%;height:auto;object-fit:contain;background:#080808}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#111;padding:1rem}select,button{padding:.5rem;margin:.5rem}
 @media(max-width:700px){.frames{grid-template-columns:repeat(2,minmax(0,1fr))}}</style>
-<h1>Revisão cega de gameplay</h1><p>Os identificadores são aleatórios e não mostram o nome do modelo. Avalia se a descrição/hipótese é sustentada pelas imagens. Não marques uma kill só porque o modelo a afirma. Não introduzas timestamps.</p>""" + "".join(cards) + """
+<h1>Revisão cega de gameplay</h1><p>Os identificadores são aleatórios e não mostram o nome do modelo. Vê o excerto local e avalia se a descrição/hipótese é sustentada pelas imagens. Não marques uma kill só porque o modelo a afirma. Não introduzas timestamps.</p>""" + "".join(cards) + """
 <button id="export">Exportar avaliações JSON</button>
 <script>document.getElementById('export').onclick=()=>{const a=[...document.querySelectorAll('select[data-id]')].map(x=>({blind_id:x.dataset.id,verdict:x.value}));const b=new Blob([JSON.stringify(a,null,2)],{type:'application/json'});const u=URL.createObjectURL(b);const link=document.createElement('a');link.href=u;link.download='review-results.json';link.click();URL.revokeObjectURL(u)}</script></html>"""
     target = OUT / "review.html"
