@@ -318,6 +318,31 @@ if ($counter) {
     except Exception as exc:
         return {"available": False, "reason": str(exc)}
 
+class ResourceSampler:
+    def __init__(self) -> None:
+        self.stop_event = threading.Event()
+        self.samples: list[dict[str, Any]] = []
+        self.thread = threading.Thread(target=self._loop, name="qwen-poc-resource-monitor", daemon=True)
+
+    def _sample(self) -> None:
+        item = resource_snapshot()
+        item["timestamp_unix"] = time.time()
+        self.samples.append(item)
+
+    def _loop(self) -> None:
+        while not self.stop_event.wait(5):
+            self._sample()
+
+    def start(self) -> None:
+        self._sample()
+        self.thread.start()
+
+    def stop(self) -> list[dict[str, Any]]:
+        self.stop_event.set()
+        self.thread.join(timeout=15)
+        self._sample()
+        return self.samples
+
 def infer_one(model_key: str, model_info: dict[str, Any], window: dict[str, Any], repeat: int) -> dict[str, Any]:
     images = [base64.b64encode((OUT / item["file"]).read_bytes()).decode("ascii") for item in window["frames"]]
     pts = [{"index": item["index"], "pts_seconds": item["pts_seconds"]} for item in window["frames"]]
@@ -375,27 +400,31 @@ def run_experiment() -> dict[str, Any]:
         raise RuntimeError("Qwen não está disponível para a experiência.")
     write_json(OUT / "model-catalog.json", catalog)
     result_count = 0
-    all_results = []
-    with (OUT / "results.jsonl").open("x", encoding="utf-8") as stream:
-        for key in selected_models:
-            for window in frames:
-                for repeat in (1, 2):
-                    try:
-                        result = infer_one(key, catalog[key], window, repeat)
-                    except Exception as exc:
-                        failure = {"model_key": key, "window_id": window["window_id"], "repeat": repeat,
-                                   "fatal_error": str(exc), "timestamp_unix": time.time()}
-                        stream.write(json.dumps(failure, ensure_ascii=False) + "\n")
+    sampler = ResourceSampler()
+    sampler.start()
+    try:
+        with (OUT / "results.jsonl").open("x", encoding="utf-8") as stream:
+            for key in selected_models:
+                for window in frames:
+                    for repeat in (1, 2):
+                        try:
+                            result = infer_one(key, catalog[key], window, repeat)
+                        except Exception as exc:
+                            failure = {"model_key": key, "window_id": window["window_id"], "repeat": repeat,
+                                       "fatal_error": str(exc), "timestamp_unix": time.time()}
+                            stream.write(json.dumps(failure, ensure_ascii=False) + "\n")
+                            stream.flush()
+                            write_json(OUT / "partial-run.json", {"completed_calls": result_count,
+                                        "failure": failure, "warning": "Execução interrompida no primeiro erro de inferência."})
+                            raise RuntimeError(f"PoC interrompida na chamada {result_count+1}: {exc}") from exc
+                        stream.write(json.dumps(result, ensure_ascii=False) + "\n")
                         stream.flush()
-                        write_json(OUT / "partial-run.json", {"completed_calls": result_count,
-                                    "failure": failure, "warning": "Execução interrompida no primeiro erro de inferência."})
-                        raise RuntimeError(f"PoC interrompida na chamada {result_count+1}: {exc}") from exc
-                    stream.write(json.dumps(result, ensure_ascii=False) + "\n")
-                    stream.flush()
-                    all_results.append(result)
-                    result_count += 1
-                    print(f"{result_count}: {key} {window['window_id']} repetição {repeat} — "
-                          f"{'JSON válido' if result['valid'] else 'inválido'} — {result['elapsed_seconds']:.1f}s")
+                        result_count += 1
+                        print(f"{result_count}: {key} {window['window_id']} repetição {repeat} — "
+                              f"{'JSON válido' if result['valid'] else 'inválido'} — {result['elapsed_seconds']:.1f}s")
+    finally:
+        samples = sampler.stop()
+        write_json(OUT / "resource-samples.json", samples)
     for source in manifest["sources"]:
         if digest(Path(source["path"])) != source["sha256"]:
             raise RuntimeError(f"Hash do original mudou durante a experiência: {source['path']}")
@@ -422,6 +451,20 @@ def report_summary() -> dict[str, Any]:
                         "mean_output_tokens": sum(r.get("eval_count") or 0 for r in valid_rows) / n if n else None,
                         "errors": [r.get("fatal_error") or r.get("validation_errors") for r in rows
                                    if r.get("model_key") == key and (r.get("fatal_error") or r.get("validation_errors"))]}
+    resource_path = OUT / "resource-samples.json"
+    if resource_path.exists():
+        samples = json.loads(resource_path.read_text(encoding="utf-8"))
+        ram = [x.get("ollama_working_set_bytes") for x in samples
+               if x.get("available") and x.get("ollama_working_set_bytes") is not None]
+        vram = [x.get("ollama_dedicated_gpu_bytes") for x in samples
+                if x.get("available") and x.get("ollama_dedicated_gpu_bytes") is not None]
+        summary["resources"] = {
+            "sample_count": len(samples),
+            "ollama_working_set_peak_sampled_bytes": max(ram) if ram else None,
+            "ollama_dedicated_vram_peak_sampled_bytes": max(vram) if vram else None,
+            "sampling_interval_seconds": 5,
+            "limitations": "Picos amostrados, não máximos garantidos; apenas processos Ollama/llama server; Get-Counter pode não expor todos os adaptadores."
+        }
     review_path = OUT / "review-results.json"
     if review_path.exists():
         review = json.loads(review_path.read_text(encoding="utf-8"))
