@@ -52,6 +52,17 @@ class ContractTests(unittest.TestCase):
         self.assertEqual([x["reason"] for x in first[:3]],
                          ["uniform_1", "uniform_2", "uniform_3"])
 
+    def test_selection_contains_six_vod_windows_and_one_per_clip(self):
+        sources = [{"id": "vod", "path": "unused.mp4", "duration_seconds": 900.0}]
+        sources.extend({"id": f"clip{i}", "duration_seconds": 60.0} for i in range(1, 7))
+        activity = [(float(i * 20 + 10), (i % 7) / 7) for i in range(40)]
+        with patch.object(poc_qwen, "light_activity", return_value=activity):
+            result = poc_qwen.select_windows({"sources": sources})
+        self.assertEqual(len(result["windows"]), 12)
+        self.assertEqual(sum(row["source_id"] == "vod" for row in result["windows"]), 6)
+        self.assertEqual(sum(row["source_id"].startswith("clip") for row in result["windows"]), 6)
+        self.assertTrue(result["selection_frozen"])
+
     def test_script_does_not_import_product_application(self):
         source = (HERE / "poc_qwen.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
