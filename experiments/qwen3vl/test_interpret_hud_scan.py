@@ -31,6 +31,7 @@ class HudInterpretationTests(unittest.TestCase):
         self.assertEqual(result["summary"]["candidate_kills"], 2)
         self.assertEqual(result["summary"]["strong_candidates"], 2)
         self.assertEqual([e["counter_read_count"] for e in result["candidate_kills"]], [4, 1])
+        self.assertIsNone(result["candidate_kills"][0]["counter_progression"])
         self.assertEqual(result["candidate_kills"][1]["counter_progression"]["increment"], 1)
 
     def test_ocr_confusion_i7_is_preserved_as_ambiguous_17_candidate(self):
@@ -46,9 +47,10 @@ class HudInterpretationTests(unittest.TestCase):
         self.assertEqual(first["status"], "ambiguous_counter_review_required")
         self.assertEqual(first["counter_ambiguous_read_count"], 1)
         self.assertEqual(first["counter_exact_read_count"], 0)
-        self.assertEqual(first["counter_progression"]["increment"], 1)
+        self.assertIsNone(first["counter_progression"])
         self.assertEqual(second["counter_value"], 18)
         self.assertEqual(second["status"], "strong_candidate")
+        self.assertEqual(second["counter_progression"]["increment"], 1)
         self.assertEqual(result["summary"]["ambiguous_counter_candidates"], 1)
 
     def test_same_persistent_counter_is_one_event_even_over_long_gap(self):
