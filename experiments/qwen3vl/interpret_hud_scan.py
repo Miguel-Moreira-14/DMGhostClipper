@@ -96,22 +96,18 @@ def interpret_records(records: list[dict[str, Any]], window_id: str = "W07") -> 
 
     counter_groups = []
     for value, reads in sorted(counter_reads.items()):
+        # A kill counter is persistent HUD state, not a transient notification.
+        # Group every read of the same ordinal in this short clip so a long-lived
+        # overlay cannot be counted again merely because more than 2 s elapsed.
         reads.sort(key=lambda item: (item["time_seconds"], item["region"]))
-        clusters: list[list[dict[str, Any]]] = []
-        for read in reads:
-            if not clusters or read["time_seconds"] - clusters[-1][-1]["time_seconds"] > 2.0:
-                clusters.append([read])
-            else:
-                clusters[-1].append(read)
-        for cluster_index, cluster in enumerate(clusters, start=1):
-            counter_groups.append({
-                "counter_value": value,
-                "cluster": cluster_index,
-                "first_seen_seconds": cluster[0]["time_seconds"],
-                "last_seen_seconds": cluster[-1]["time_seconds"],
-                "read_count": len(cluster),
-                "reads": cluster,
-            })
+        counter_groups.append({
+            "counter_value": value,
+            "cluster": 1,
+            "first_seen_seconds": reads[0]["time_seconds"],
+            "last_seen_seconds": reads[-1]["time_seconds"],
+            "read_count": len(reads),
+            "reads": reads,
+        })
 
     counter_groups.sort(key=lambda item: (item["first_seen_seconds"], item["counter_value"]))
 
