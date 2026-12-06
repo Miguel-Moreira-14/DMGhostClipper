@@ -392,9 +392,23 @@ def run_experiment() -> dict[str, Any]:
         path = Path(source["path"])
         if digest(path) != source["sha256"]:
             raise RuntimeError(f"Hash do original não coincide com o manifesto: {path.name}")
+    if len(selection.get("windows", [])) != 12 or len(frames) != 12:
+        raise RuntimeError("Manifesto experimental inválido: são obrigatórias 12 janelas.")
+    for window in frames:
+        if len(window.get("frames", [])) != 7:
+            raise RuntimeError(f"A janela {window.get('window_id')} não contém sete frames.")
+        for item in window["frames"]:
+            path = OUT / item["file"]
+            if not path.is_file() or digest(path) != item["sha256"]:
+                raise RuntimeError(f"Hash do frame não coincide: {item['file']}")
+        clip = OUT / window["review_clip"]
+        if not clip.is_file() or digest(clip) != window["review_clip_sha256"]:
+            raise RuntimeError(f"Hash do excerto de revisão não coincide: {window['review_clip']}")
     catalog = model_catalog()
     if not catalog["qwen"]["installed"] or not catalog["qwen"]["vision"]:
         raise RuntimeError("Qwen3-VL 4B não está instalado ou não declara visão.")
+    if not catalog["qwen"].get("digest", "").startswith("84f7ed8042fa"):
+        raise RuntimeError("O digest do Qwen não corresponde ao prefixo fixado na auditoria; execução bloqueada.")
     selected_models = [key for key in ("qwen", "gemma") if catalog[key].get("vision")]
     if "qwen" not in selected_models:
         raise RuntimeError("Qwen não está disponível para a experiência.")
