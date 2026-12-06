@@ -10,7 +10,14 @@ EXP = Path(__file__).resolve().parent
 OUT_OVERRIDE = __import__("os").environ.get("DMGHOST_QWEN_OUT", "").strip()
 OUT = Path(OUT_OVERRIDE).expanduser().resolve() if OUT_OVERRIDE else EXP / "output"
 
+# Exact reads are preferred. A second, deliberately conservative pattern
+# preserves common OCR confusions such as I7TH -> 17TH, but these remain
+# ambiguous until their source image is reviewed.
 COUNTER_RE = re.compile(r"\b(\d{1,2})(ST|ND|RD|TH)\s*KILL\b", re.IGNORECASE)
+FUZZY_COUNTER_RE = re.compile(
+    r"(?<![A-Z0-9])[^A-Z0-9]{0,3}([IL][0-9])\s*(ST|ND|RD|TH)\s*KILL\b",
+    re.IGNORECASE,
+)
 ELIMINATION_RE = re.compile(
     r"\b(?:ELIMINAT(?:ED|ION|IONS)|\+\s*100\s+ELIMINATION)\b",
     re.IGNORECASE,
@@ -29,6 +36,45 @@ def ordinal_is_valid(value: int, suffix: str) -> bool:
     else:
         expected = {1: "ST", 2: "ND", 3: "RD"}.get(value % 10, "TH")
     return suffix == expected
+
+
+def parse_counter_matches(text: str) -> list[dict[str, Any]]:
+    """Return exact and cautiously recovered OCR kill-counter readings."""
+    normalized = normalize(text)
+    matches: list[dict[str, Any]] = []
+    occupied_spans: list[tuple[int, int]] = []
+
+    for match in COUNTER_RE.finditer(normalized):
+        value = int(match.group(1))
+        suffix = match.group(2).upper()
+        if ordinal_is_valid(value, suffix):
+            matches.append({
+                "value": value,
+                "suffix": suffix,
+                "match_type": "exact",
+                "matched_text": match.group(0),
+            })
+            occupied_spans.append(match.span())
+
+    for match in FUZZY_COUNTER_RE.finditer(normalized):
+        if any(
+            match.start() < end and match.end() > start
+            for start, end in occupied_spans
+        ):
+            continue
+        raw_digits = match.group(1).upper()
+        value = int("1" + raw_digits[1])
+        suffix = match.group(2).upper()
+        if ordinal_is_valid(value, suffix):
+            matches.append({
+                "value": value,
+                "suffix": suffix,
+                "match_type": "ocr_ambiguous",
+                "matched_text": match.group(0),
+            })
+
+    matches.sort(key=lambda item: (item["value"], item["match_type"]))
+    return matches
 
 
 def load_json(path: Path) -> Any:
@@ -73,7 +119,6 @@ def source_clip_offset(window_id: str) -> dict[str, Any]:
 
 
 def interpret_records(records: list[dict[str, Any]], window_id: str = "W07") -> dict[str, Any]:
-    normalized_rows = []
     counter_reads: dict[int, list[dict[str, Any]]] = {}
     elimination_reads: list[dict[str, Any]] = []
     downed_reads: list[dict[str, Any]] = []
@@ -93,13 +138,13 @@ def interpret_records(records: list[dict[str, Any]], window_id: str = "W07") -> 
             "crop_file": row.get("crop_file"),
             "frame_index": row.get("frame_index"),
         }
-        normalized_rows.append(item)
 
-        for match in COUNTER_RE.finditer(normalized):
-            value = int(match.group(1))
-            suffix = match.group(2).upper()
-            if ordinal_is_valid(value, suffix):
-                counter_reads.setdefault(value, []).append(item)
+        for parsed in parse_counter_matches(normalized):
+            evidence = dict(item)
+            evidence["counter_match_type"] = parsed["match_type"]
+            evidence["counter_matched_text"] = parsed["matched_text"]
+            evidence["counter_suffix"] = parsed["suffix"]
+            counter_reads.setdefault(parsed["value"], []).append(evidence)
 
         if ELIMINATION_RE.search(normalized):
             elimination_reads.append(item)
@@ -112,12 +157,17 @@ def interpret_records(records: list[dict[str, Any]], window_id: str = "W07") -> 
         # Group every read of the same ordinal in this short clip so a long-lived
         # overlay cannot be counted again merely because more than 2 s elapsed.
         reads.sort(key=lambda item: (item["time_seconds"], item["region"]))
+        exact_count = sum(
+            item.get("counter_match_type") == "exact" for item in reads
+        )
         counter_groups.append({
             "counter_value": value,
             "cluster": 1,
             "first_seen_seconds": reads[0]["time_seconds"],
             "last_seen_seconds": reads[-1]["time_seconds"],
             "read_count": len(reads),
+            "exact_read_count": exact_count,
+            "ambiguous_read_count": len(reads) - exact_count,
             "reads": reads,
         })
 
@@ -141,7 +191,17 @@ def interpret_records(records: list[dict[str, Any]], window_id: str = "W07") -> 
                 "consecutive": delta == 1,
             }
 
-        if supporting:
+        if group["exact_read_count"] == 0:
+            status = "ambiguous_counter_review_required"
+            rationale = (
+                "O OCR leu um possível contador ordinal, mas confundiu o primeiro "
+                "dígito (I/L com 1). O texto de eliminação próximo ajuda a localizar "
+                "o acontecimento, mas a imagem original tem de ser revista."
+                if supporting else
+                "O OCR leu um possível contador ordinal com um primeiro dígito "
+                "ambíguo (I/L com 1). Rever a imagem original antes de contar como kill."
+            )
+        elif supporting:
             status = "strong_candidate"
             rationale = (
                 "Contador ordinal de kill acompanhado por leitura OCR explícita "
@@ -164,6 +224,8 @@ def interpret_records(records: list[dict[str, Any]], window_id: str = "W07") -> 
             "counter_last_seen_seconds_in_excerpt": group["last_seen_seconds"],
             "source_time_seconds_interval": None,
             "counter_read_count": group["read_count"],
+            "counter_exact_read_count": group["exact_read_count"],
+            "counter_ambiguous_read_count": group["ambiguous_read_count"],
             "counter_evidence": group["reads"],
             "elimination_support": supporting,
             "counter_progression": progression,
@@ -171,8 +233,8 @@ def interpret_records(records: list[dict[str, Any]], window_id: str = "W07") -> 
 
     offset = source_clip_offset(window_id)
     for event in events:
+        first = event["first_seen_seconds_in_excerpt"]
         if offset:
-            first = event["first_seen_seconds_in_excerpt"]
             event["first_seen_seconds_in_source_clip"] = round(
                 offset["source_clip_offset_seconds"] + first, 3
             )
@@ -199,8 +261,8 @@ def interpret_records(records: list[dict[str, Any]], window_id: str = "W07") -> 
         "window_id": window_id,
         "interpretation": (
             "Candidatos derivados de contadores ordinais do HUD e texto de eliminação. "
-            "Repetições do mesmo contador foram agrupadas. Não são uma garantia universal "
-            "de precisão; rever as imagens associadas antes de marcar como confirmados."
+            "Repetições do mesmo contador foram agrupadas. Leituras ambíguas do primeiro "
+            "dígito são preservadas separadamente e exigem revisão visual."
         ),
         "source": offset,
         "distinct_kill_counters": distinct_values,
@@ -212,6 +274,9 @@ def interpret_records(records: list[dict[str, Any]], window_id: str = "W07") -> 
             "strong_candidates": sum(e["status"] == "strong_candidate" for e in events),
             "counter_only_candidates": sum(
                 e["status"] == "counter_only_review_required" for e in events
+            ),
+            "ambiguous_counter_candidates": sum(
+                e["status"] == "ambiguous_counter_review_required" for e in events
             ),
             "downed_signals_not_counted": len(downed_summary),
         },
