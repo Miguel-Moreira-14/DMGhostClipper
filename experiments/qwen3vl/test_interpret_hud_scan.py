@@ -23,9 +23,8 @@ class HudInterpretationTests(unittest.TestCase):
             self.make_row(9.75, "center_kill_card", "17TH KILL"),
             self.make_row(10.0, "center_kill_card", "17TH KILL"),
             self.make_row(10.25, "center_kill_card", "17TH KILL"),
-            self.make_row(11.75, "center_kill_card", "18TH KILL"),
+            self.make_row(11.75, "center_kill_card", "18TH KILL ELIMINATED:"),
             self.make_row(9.0, "full_frame", "ELIMINATED: PlayerA"),
-            self.make_row(11.0, "full_frame", "+100 Elimination"),
         ]
         result = interpret_hud_scan.interpret_records(rows)
         self.assertEqual(result["distinct_kill_counters"], [17, 18])
@@ -38,7 +37,7 @@ class HudInterpretationTests(unittest.TestCase):
     def test_ocr_confusion_i7_is_preserved_as_ambiguous_17_candidate(self):
         rows = [
             self.make_row(34.0, "full_frame", "/)i7TH KILL ELIMINATED:"),
-            self.make_row(35.5, "center_kill_card", "18TH KILL"),
+            self.make_row(35.5, "center_kill_card", "18TH KILL ELIMINATED:"),
             self.make_row(35.0, "full_frame", "ELIMINATED: PlayerB"),
         ]
         result = interpret_hud_scan.interpret_records(rows, window_id="CLIP1_FULL")
@@ -53,6 +52,26 @@ class HudInterpretationTests(unittest.TestCase):
         self.assertEqual(second["status"], "strong_candidate")
         self.assertEqual(second["counter_progression"]["increment"], 1)
         self.assertEqual(result["summary"]["ambiguous_counter_candidates"], 1)
+
+    def test_persistent_eliminated_overlay_is_not_shared_between_kills(self):
+        rows = [
+            self.make_row(10.0, "kill_confirmation_bottom_center", "17TH KILL ELIMINATED:"),
+            self.make_row(11.0, "full_frame", "ELIMINATED:"),
+            self.make_row(11.5, "full_frame", "ELIMINATED:"),
+            self.make_row(12.0, "kill_confirmation_bottom_center", "18TH KILL ELIMINATED:"),
+        ]
+        result = interpret_hud_scan.interpret_records(rows, window_id="CLIP1_FULL")
+        first, second = result["candidate_kills"]
+        self.assertEqual(first["status"], "strong_candidate")
+        self.assertEqual(second["status"], "strong_candidate")
+        self.assertEqual(
+            [row["time_seconds"] for row in first["elimination_support"]],
+            [10.0],
+        )
+        self.assertEqual(
+            [row["time_seconds"] for row in second["elimination_support"]],
+            [12.0],
+        )
 
     def test_same_persistent_counter_is_one_event_even_over_long_gap(self):
         rows = [
@@ -113,6 +132,11 @@ class HudInterpretationTests(unittest.TestCase):
             self.make_row(
                 32.5,
                 "full_frame",
+                "+10 Elimination\n+150 Enemy Downed",
+            ),
+            self.make_row(
+                32.75,
+                "score_notifications_right",
                 "+100 Elimination\n+150 Enemy Downed",
             ),
         ]
@@ -123,7 +147,10 @@ class HudInterpretationTests(unittest.TestCase):
         points = result["elimination_points_notification_groups"][0]
         self.assertEqual(downed["signal_type"], "enemy_downed")
         self.assertEqual(points["signal_type"], "elimination_points")
-        self.assertEqual(points["signal_value"], "100")
+        self.assertEqual(points["signal_value"], 100)
+        self.assertEqual(points["observed_values"], [10, 100])
+        self.assertEqual(points["value_read_counts"], {"100": 2, "10": 1})
+        self.assertFalse(points["value_ambiguous"])
         self.assertEqual(downed["group_id"], "DOWNED-001")
         self.assertEqual(points["group_id"], "ELIM-PTS-001")
 
