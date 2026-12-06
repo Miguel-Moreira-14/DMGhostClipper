@@ -167,3 +167,29 @@ Para valores de pontos com uma leitura OCR discrepante (por exemplo, uma leitura
 - value_ambiguous: verdadeiro quando há empate.
 
 A associação temporal entre downed e kill continua explicitamente contextual. Não demonstra que o operador eliminado é o mesmo que foi derrubado.
+
+## Teste integral do VOD vertical (local e retomável)
+
+O ensaio integral usa o ficheiro vertical validado `input/teste.mp4` (1080×1920, webcam na faixa superior). O perfil `vertical_banner`:
+- aplica o recorte de gameplay `crop=1080:1398:0:522` durante a extração FFmpeg; não cria nem reencoda uma cópia do vídeo original;
+- amostra a 4 FPS e executa Windows OCR apenas na região `downed_elimination_banner`;
+- conserva frames, crops, OCR JSONL, hashes e progresso em `DMGHOST_VERTICAL_FULL_TEST/hud-scan`;
+- filtra candidatos com Pillow e envia apenas as imagens selecionadas ao Qwen3-VL instalado no Ollama local;
+- guarda cada resposta Qwen de forma atómica e pode retomar com `-Resume`;
+- gera `vertical-semantic-report.json`, sem promover derrubes, Armor Break ou loot a kills.
+
+O script confirma a branch experimental, o SHA-256 do vídeo, resolução vertical, os testes unitários e a presença do modelo Qwen3-VL com visão antes de iniciar a varredura. Não instala modelos, não usa cloud e não altera a aplicação principal.
+
+Executar a partir de qualquer pasta PowerShell:
+
+~~~powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "E:\Projectos\DMGhostClipper-QwenPoC\experiments\qwen3vl\run_vertical_full_test.ps1"
+~~~
+
+Se o processo for interrompido depois de começar, retomar sem apagar resultados:
+
+~~~powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "E:\Projectos\DMGhostClipper-QwenPoC\experiments\qwen3vl\run_vertical_full_test.ps1" -Resume
+~~~
+
+A saída é uma avaliação integral desta gravação e deste ROI, não uma garantia de deteção de todos os tipos de kill. Os eventos só podem ser medidos contra uma referência humana revista; os números de candidatos, leituras OCR ou respostas Qwen não são, por si só, precisão ou recall.
