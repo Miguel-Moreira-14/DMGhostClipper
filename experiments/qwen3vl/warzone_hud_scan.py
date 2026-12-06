@@ -21,15 +21,15 @@ WORKER = EXP / "windows_ocr_worker.ps1"
 FPS = 4
 OCR_TIMEOUT_SECONDS = 45
 
-# HUD regions for the portrait gameplay layout visible in the reviewed clip.
-# Keep the original regions so --resume can retain their OCR records; the two
-# lower/right regions are additive and will be scanned on resume without
-# repeating already-completed frame/region pairs.
+# The four legacy/broad regions remain for compatibility and context.
+# This targeted portrait ROI covers the right-side XP / ENEMY DOWNED banner
+# in the 1080x1398 gameplay-only crop (the webcam has already been removed).
 REGIONS = {
     "killfeed_top_right": (0.55, 0.02, 1.00, 0.43),  # legacy upper-right context
     "center_kill_card": (0.20, 0.22, 0.80, 0.92),    # legacy broad central HUD
     "kill_confirmation_bottom_center": (0.15, 0.88, 0.85, 0.995),
     "score_notifications_right": (0.72, 0.59, 0.995, 0.72),
+    "downed_elimination_banner": (0.58, 0.41, 0.96, 0.56),
 }
 FULL_FRAME_EVERY = 4
 EVENT_HINT = re.compile(
