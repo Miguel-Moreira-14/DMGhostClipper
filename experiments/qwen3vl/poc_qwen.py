@@ -493,6 +493,61 @@ def report_summary() -> dict[str, Any]:
         summary["blind_review"] = by_model
     summary["interpretation"] = "Validade estrutural e estabilidade não demonstram compreensão factual. Sem revisão cega, não declarar eficácia, precisão ou recall."
     write_json(OUT / "report-summary.json", summary)
+
+    manifest = json.loads((OUT / "manifest.json").read_text(encoding="utf-8"))
+    selection = json.loads((OUT / "selection.json").read_text(encoding="utf-8"))
+    catalog_path = OUT / "model-catalog.json"
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8")) if catalog_path.exists() else {}
+    lines = [
+        "# Relatório — DMGhost Qwen3-VL PoC",
+        "",
+        "Gerado em: " + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
+        "",
+        "## Modelos e desempenho",
+        "",
+        "| Modelo | Digest | Chamadas | JSON válido | Mediana (s) | p95 (s) |",
+        "|---|---|---:|---:|---:|---:|"
+    ]
+    for key in ("qwen", "gemma"):
+        model = catalog.get(key, {})
+        metrics = summary.get(key, {})
+        digest_value = model.get("digest") or "não disponível"
+        lines.append("| {0} | {1} | {2} | {3} | {4} | {5} |".format(
+            key, digest_value, metrics.get("calls", 0), metrics.get("valid_json", 0),
+            metrics.get("median_seconds"), metrics.get("p95_seconds")))
+    lines.extend(["", "## Memória e GPU", ""])
+    resources = summary.get("resources", {})
+    lines.append("- Amostras: " + str(resources.get("sample_count", 0)))
+    lines.append("- Pico amostrado de RAM do Ollama (bytes): " + str(resources.get("ollama_working_set_peak_sampled_bytes")))
+    lines.append("- Pico amostrado de VRAM dedicada do Ollama (bytes): " + str(resources.get("ollama_dedicated_vram_peak_sampled_bytes")))
+    lines.append("- Limitações: " + str(resources.get("limitations", "Medição não disponível.")))
+    lines.extend(["", "## Seleção das janelas", ""])
+    sources = {item["id"]: item for item in manifest["sources"]}
+    for window in selection["windows"]:
+        source = sources[window["source_id"]]
+        lines.append("- {0}: {1}; centro {2}s; método {3}.".format(
+            window["window_id"], source["filename"], window["center"], window["reason"]))
+    lines.extend(["", "## Revisão cega", ""])
+    if "blind_review" in summary:
+        for model, verdicts in summary["blind_review"].items():
+            lines.append("- {0}: {1}".format(model, ", ".join(
+                "{0}={1}".format(verdict, count) for verdict, count in sorted(verdicts.items()))))
+    else:
+        lines.append("Ainda não foi importada a revisão humana cega.")
+    lines.extend([
+        "",
+        "## Integridade, limites e interpretação",
+        "",
+        "- Os hashes SHA-256 dos vídeos de origem foram verificados antes/depois da extração e inferência.",
+        "- A inferência usa exclusivamente o endpoint Ollama local 127.0.0.1:11434.",
+        "- Foram analisadas apenas 12 janelas; isto não é uma varredura integral do VOD.",
+        "- A janela de ambiguidade é um proxy de atividade mediana, não um rótulo histórico.",
+        "- Validade estrutural, estabilidade e mais propostas não demonstram compreensão factual.",
+        "- Sem revisão humana, não declarar eficácia, precisão ou recall.",
+        "- Respostas completas: results.jsonl; tempos e hashes: frames.json; seleção: selection.json.",
+        ""
+    ])
+    (OUT / "report.md").write_text("\n".join(lines), encoding="utf-8")
     return summary
 
 def generate_review() -> Path:
