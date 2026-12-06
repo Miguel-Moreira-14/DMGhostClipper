@@ -27,6 +27,24 @@ class WarzoneHudScanTests(unittest.TestCase):
         self.assertLess(left, right)
         self.assertLess(top, bottom)
 
+    def test_lower_kill_confirmation_roi_covers_bottom_center(self):
+        self.assertEqual(
+            warzone_hud_scan.crop_box(
+                1920, 1080,
+                warzone_hud_scan.REGIONS["kill_confirmation_bottom_center"],
+            ),
+            (288, 950, 1632, 1075),
+        )
+
+    def test_score_notifications_roi_covers_right_side_overlay(self):
+        self.assertEqual(
+            warzone_hud_scan.crop_box(
+                1920, 1080,
+                warzone_hud_scan.REGIONS["score_notifications_right"],
+            ),
+            (1382, 637, 1910, 778),
+        )
+
     def test_event_hint_recognizes_new_warzone_kill_card(self):
         self.assertTrue(warzone_hud_scan.EVENT_HINT.search("EnemyName 4TH KILL"))
         self.assertTrue(warzone_hud_scan.EVENT_HINT.search("ENEMY DOWNED EnemyName"))
@@ -48,14 +66,16 @@ class WarzoneHudScanTests(unittest.TestCase):
         records = [
             {"frame_index": 0, "region": "killfeed_top_right"},
             {"frame_index": 0, "region": "center_kill_card"},
-            {"frame_index": 1, "region": "killfeed_top_right"},
+            {"frame_index": 0, "region": "kill_confirmation_bottom_center"},
+            {"frame_index": 1, "region": "score_notifications_right"},
         ]
         self.assertEqual(
             warzone_hud_scan.completed_tasks(records),
             {
                 (0, "killfeed_top_right"),
                 (0, "center_kill_card"),
-                (1, "killfeed_top_right"),
+                (0, "kill_confirmation_bottom_center"),
+                (1, "score_notifications_right"),
             },
         )
 
