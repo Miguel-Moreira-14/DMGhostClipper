@@ -313,6 +313,11 @@ def scan(
                 raise RuntimeError("O perfil não corresponde à análise existente.")
             if source_state.get("video_filter") != pre_filter:
                 raise RuntimeError("O recorte do vídeo não corresponde à análise existente.")
+            if source_state.get("extraction_complete") is False:
+                raise RuntimeError(
+                    "A extração FFmpeg foi interrompida antes de terminar. "
+                    "Não é seguro retomar uma sequência parcial de frames; usa uma pasta de saída nova."
+                )
         else:
             if profile != "standard":
                 raise RuntimeError(
@@ -333,6 +338,11 @@ def scan(
         frames = sorted((folder / "frames").glob("frame-*.jpg"))
         if not frames:
             raise RuntimeError("Não existem frames extraídos para retomar.")
+        expected_frames = source_state.get("frame_count")
+        if expected_frames is not None and len(frames) != int(expected_frames):
+            raise RuntimeError(
+                f"Contagem de frames incompleta: esperados {expected_frames}, encontrados {len(frames)}."
+            )
         print(
             f"RETOMA: {len(frames)} frames encontrados; "
             "não vou executar FFmpeg nem substituir os frames existentes.",
