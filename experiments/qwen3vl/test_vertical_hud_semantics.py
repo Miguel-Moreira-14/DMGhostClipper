@@ -55,6 +55,29 @@ class VerticalHudSemanticsTests(unittest.TestCase):
             "downed_and_elimination_notifications",
         )
 
+    def test_explicit_double_kill_text_is_classified_without_temporal_inference(self):
+        result = classify_frame(frame_result(
+            110, 27.5, ["VHG-005"], [("DOUBLE KILL", "yellow")]
+        ))
+        self.assertEqual(result["classification"], "double_kill_notification_only")
+        self.assertTrue(result["signals"]["double_kill"])
+        self.assertFalse(result["kill_confirmed_by_this_stage"])
+
+    def test_explicit_triple_kill_text_is_classified(self):
+        result = classify_frame(frame_result(
+            114, 28.5, ["VHG-006"], [("TRIPLE KILL", "yellow")]
+        ))
+        self.assertEqual(result["classification"], "triple_kill_notification_only")
+        self.assertTrue(result["signals"]["triple_kill"])
+
+    def test_explicit_team_wiped_text_is_classified_as_squad_wipe_notice(self):
+        result = classify_frame(frame_result(
+            118, 29.5, ["VHG-007"], [("TEAM WIPED", "yellow")]
+        ))
+        self.assertEqual(result["classification"], "squad_wipe_notification_only")
+        self.assertTrue(result["signals"]["squad_wipe"])
+        self.assertFalse(result["kill_confirmed_by_this_stage"])
+
     def test_looted_is_not_an_elimination(self):
         result = classify_frame(frame_result(
             87, 21.75, ["VHG-003"],
