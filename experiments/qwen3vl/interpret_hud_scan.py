@@ -11,8 +11,7 @@ OUT_OVERRIDE = __import__("os").environ.get("DMGHOST_QWEN_OUT", "").strip()
 OUT = Path(OUT_OVERRIDE).expanduser().resolve() if OUT_OVERRIDE else EXP / "output"
 
 # Exact reads are preferred. A second, deliberately conservative pattern
-# preserves common OCR confusions such as I7TH -> 17TH, but these remain
-# ambiguous until their source image is reviewed.
+# preserves common OCR confusions such as I7TH -> 17TH.
 COUNTER_RE = re.compile(r"\b(\d{1,2})(ST|ND|RD|TH)\s*KILL\b", re.IGNORECASE)
 FUZZY_COUNTER_RE = re.compile(
     r"(?<![A-Z0-9])[^A-Z0-9]{0,3}([IL][0-9])\s*(ST|ND|RD|TH)\s*KILL\b",
@@ -22,7 +21,16 @@ ELIMINATION_RE = re.compile(
     r"\b(?:ELIMINAT(?:ED|ION|IONS)|\+\s*100\s+ELIMINATION)\b",
     re.IGNORECASE,
 )
+ELIMINATED_CONFIRMATION_RE = re.compile(r"\bELIMINATED\b", re.IGNORECASE)
 DOWNED_RE = re.compile(r"\b(?:ENEMY\s+DOWNED|DOWNED)\b", re.IGNORECASE)
+ELIMINATION_POINTS_RE = re.compile(
+    r"\+\s*(\d{1,3})\s+ELIMINATION\b", re.IGNORECASE
+)
+
+# Consecutive OCR frames are observations of a persistent HUD toast, not
+# separate game events. A >1.25 s gap starts a new notification group.
+SIGNAL_GROUP_MAX_GAP_SECONDS = 1.25
+DOWNED_CONTEXT_AFTER_SECONDS = 1.25
 
 
 def normalize(text: str) -> str:
@@ -118,10 +126,108 @@ def source_clip_offset(window_id: str) -> dict[str, Any]:
     return {}
 
 
+def extract_signal_reads(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Extract distinct semantic signals; one OCR row may contain several."""
+    signal_reads: list[dict[str, Any]] = []
+    for row in records:
+        text = str(row.get("text", ""))
+        normalized = normalize(text)
+        try:
+            timestamp = round(float(row["time_seconds"]), 3)
+        except (KeyError, TypeError, ValueError):
+            continue
+
+        base = {
+            "time_seconds": timestamp,
+            "region": str(row.get("region", "")),
+            "text": text,
+            "normalized_text": normalized,
+            "crop_file": row.get("crop_file"),
+            "frame_index": row.get("frame_index"),
+        }
+
+        if DOWNED_RE.search(normalized):
+            signal_reads.append({
+                **base,
+                "signal_type": "enemy_downed",
+                "signal_value": "enemy_downed",
+            })
+
+        for match in ELIMINATION_POINTS_RE.finditer(normalized):
+            signal_reads.append({
+                **base,
+                "signal_type": "elimination_points",
+                "signal_value": int(match.group(1)),
+            })
+
+        if ELIMINATED_CONFIRMATION_RE.search(normalized):
+            signal_reads.append({
+                **base,
+                "signal_type": "elimination_confirmation",
+                "signal_value": "eliminated",
+            })
+
+    return signal_reads
+
+
+def group_signal_reads(
+    signal_reads: list[dict[str, Any]],
+    max_gap_seconds: float = SIGNAL_GROUP_MAX_GAP_SECONDS,
+) -> list[dict[str, Any]]:
+    """Collapse repeated OCR observations of the same visible HUD signal."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for read in signal_reads:
+        grouped.setdefault(str(read["signal_type"]), []).append(read)
+
+    result: list[dict[str, Any]] = []
+    id_prefix = {
+        "enemy_downed": "DOWNED",
+        "elimination_points": "ELIM-PTS",
+        "elimination_confirmation": "ELIM-CARD",
+    }
+
+    for signal_type, reads in grouped.items():
+        reads.sort(key=lambda item: (item["time_seconds"], item["region"]))
+        clusters: list[list[dict[str, Any]]] = []
+        for read in reads:
+            if (
+                not clusters
+                or read["time_seconds"] - clusters[-1][-1]["time_seconds"] > max_gap_seconds
+            ):
+                clusters.append([read])
+            else:
+                clusters[-1].append(read)
+
+        for index, cluster in enumerate(clusters, start=1):
+            values = sorted({
+                str(read["signal_value"]) for read in cluster
+            })
+            result.append({
+                "group_id": f"{id_prefix.get(signal_type, signal_type.upper())}-{index:03d}",
+                "signal_type": signal_type,
+                "signal_value": values[0] if len(values) == 1 else values,
+                "first_seen_seconds": cluster[0]["time_seconds"],
+                "last_seen_seconds": cluster[-1]["time_seconds"],
+                "read_count": len(cluster),
+                "unique_frame_count": len({
+                    read.get("frame_index") for read in cluster
+                    if read.get("frame_index") is not None
+                }),
+                "regions": sorted({read["region"] for read in cluster}),
+                "evidence": cluster,
+                "interpretation": (
+                    "grupo_de_leituras_da_mesma_notificacao_visivel; "
+                    "nao equivale a varios operadores derrubados/eliminados"
+                ),
+            })
+
+    result.sort(key=lambda item: (item["first_seen_seconds"], item["signal_type"]))
+    return result
+
+
 def interpret_records(records: list[dict[str, Any]], window_id: str = "W07") -> dict[str, Any]:
     counter_reads: dict[int, list[dict[str, Any]]] = {}
     elimination_reads: list[dict[str, Any]] = []
-    downed_reads: list[dict[str, Any]] = []
 
     for row in records:
         text = str(row.get("text", ""))
@@ -148,14 +254,23 @@ def interpret_records(records: list[dict[str, Any]], window_id: str = "W07") -> 
 
         if ELIMINATION_RE.search(normalized):
             elimination_reads.append(item)
-        if DOWNED_RE.search(normalized):
-            downed_reads.append(item)
+
+    signal_reads = extract_signal_reads(records)
+    signal_groups = group_signal_reads(signal_reads)
+    downed_groups = [
+        group for group in signal_groups if group["signal_type"] == "enemy_downed"
+    ]
+    elimination_points_groups = [
+        group for group in signal_groups if group["signal_type"] == "elimination_points"
+    ]
+    elimination_confirmation_groups = [
+        group for group in signal_groups
+        if group["signal_type"] == "elimination_confirmation"
+    ]
 
     counter_groups = []
     for value, reads in sorted(counter_reads.items()):
         # A kill counter is persistent HUD state, not a transient notification.
-        # Group every read of the same ordinal in this short clip so a long-lived
-        # overlay cannot be counted again merely because more than 2 s elapsed.
         reads.sort(key=lambda item: (item["time_seconds"], item["region"]))
         exact_count = sum(
             item.get("counter_match_type") == "exact" for item in reads
@@ -214,6 +329,12 @@ def interpret_records(records: list[dict[str, Any]], window_id: str = "W07") -> 
                 "ELIMINATED/ELIMINATION suficientemente próximo."
             )
 
+        related_downed = [
+            signal for signal in downed_groups
+            if signal["first_seen_seconds"] <= first_seen
+            and first_seen <= signal["last_seen_seconds"] + DOWNED_CONTEXT_AFTER_SECONDS
+        ]
+
         events.append({
             "event_id": f"{window_id}-K{group['counter_value']}-{group['cluster']}",
             "category": "kill",
@@ -229,45 +350,101 @@ def interpret_records(records: list[dict[str, Any]], window_id: str = "W07") -> 
             "counter_evidence": group["reads"],
             "elimination_support": supporting,
             "counter_progression": progression,
+            "downed_context": {
+                "related_notification_group_ids": [
+                    signal["group_id"] for signal in related_downed
+                ],
+                "relation": (
+                    "notificacao_downed_visivel_antes_ou_durante_o_contador"
+                    if related_downed else "no_temporal_downed_context_detected"
+                ),
+                "target_identity_confirmed": False,
+                "warning": (
+                    "A proximidade temporal nao prova que a kill pertence ao operador "
+                    "anteriormente derrubado."
+                    if related_downed else None
+                ),
+            },
         })
 
     offset = source_clip_offset(window_id)
+    offset_seconds = float(offset.get("source_clip_offset_seconds", 0.0))
     for event in events:
         first = event["first_seen_seconds_in_excerpt"]
         if offset:
             event["first_seen_seconds_in_source_clip"] = round(
-                offset["source_clip_offset_seconds"] + first, 3
+                offset_seconds + first, 3
             )
             event["source_time_seconds_interval"] = [
-                round(offset["source_clip_offset_seconds"] +
+                round(offset_seconds +
                       min([first] + [r["time_seconds"] for r in event["elimination_support"]]), 3),
-                round(offset["source_clip_offset_seconds"] +
+                round(offset_seconds +
                       max([first] + [r["time_seconds"] for r in event["elimination_support"]]), 3),
             ]
 
+    def public_group(group: dict[str, Any]) -> dict[str, Any]:
+        return {
+            key: value for key, value in group.items()
+            if key != "evidence"
+        } | {
+            "evidence": group["evidence"]
+        }
+
+    timeline_events = []
+    for group in signal_groups:
+        timeline_events.append({
+            "event_type": group["signal_type"],
+            "event_id": group["group_id"],
+            "time_seconds": group["first_seen_seconds"],
+            "last_seen_seconds": group["last_seen_seconds"],
+            "status": "notification_grouped",
+            "read_count": group["read_count"],
+            "regions": group["regions"],
+            "target_identity_confirmed": False,
+        })
+    for event in events:
+        timeline_events.append({
+            "event_type": "kill_counter",
+            "event_id": event["event_id"],
+            "time_seconds": event["first_seen_seconds_in_excerpt"],
+            "last_seen_seconds": event["counter_last_seen_seconds_in_excerpt"],
+            "status": event["status"],
+            "counter_value": event["counter_value"],
+            "downed_context": event["downed_context"],
+        })
+    timeline_events.sort(key=lambda item: (item["time_seconds"], item["event_type"]))
+
     downed_summary = [
         {
-            "time_seconds_in_excerpt": row["time_seconds"],
-            "region": row["region"],
-            "text": row["text"],
-            "crop_file": row["crop_file"],
-            "classification": "downed_not_kill",
+            **public_group(group),
+            "classification": "notification_group_not_kill_count",
         }
-        for row in downed_reads
+        for group in downed_groups
     ]
 
     distinct_values = sorted(counter_reads)
     return {
         "window_id": window_id,
         "interpretation": (
-            "Candidatos derivados de contadores ordinais do HUD e texto de eliminação. "
-            "Repetições do mesmo contador foram agrupadas. Leituras ambíguas do primeiro "
-            "dígito são preservadas separadamente e exigem revisão visual."
+            "Contadores ordinais produzem candidatos a kill. Leituras persistentes de "
+            "Enemy Downed, pontuação de eliminação e cartões ELIMINATED são agrupadas "
+            "por continuidade temporal. Um grupo de notificações nao equivale a um "
+            "operador distinto. A relação downed/finish é apenas contextual; a identidade "
+            "do alvo não pode ser inferida apenas pela proximidade temporal."
         ),
         "source": offset,
         "distinct_kill_counters": distinct_values,
         "distinct_counter_groups": len(counter_groups),
         "candidate_kills": events,
+        "hud_notification_groups": signal_groups,
+        "downed_notification_groups": downed_summary,
+        "elimination_points_notification_groups": [
+            public_group(group) for group in elimination_points_groups
+        ],
+        "elimination_confirmation_groups": [
+            public_group(group) for group in elimination_confirmation_groups
+        ],
+        "event_timeline": timeline_events,
         "downed_signals_excluded_from_kill_count": downed_summary,
         "summary": {
             "candidate_kills": len(events),
@@ -278,7 +455,13 @@ def interpret_records(records: list[dict[str, Any]], window_id: str = "W07") -> 
             "ambiguous_counter_candidates": sum(
                 e["status"] == "ambiguous_counter_review_required" for e in events
             ),
-            "downed_signals_not_counted": len(downed_summary),
+            "downed_signal_reads": sum(
+                1 for read in signal_reads if read["signal_type"] == "enemy_downed"
+            ),
+            "downed_notification_groups": len(downed_groups),
+            "downed_signals_not_counted": len(downed_groups),
+            "elimination_points_notification_groups": len(elimination_points_groups),
+            "elimination_confirmation_groups": len(elimination_confirmation_groups),
         },
     }
 
@@ -295,6 +478,7 @@ def write_report(result: dict[str, Any]) -> None:
             "event_id", "category", "counter_value", "status",
             "first_seen_seconds_in_excerpt", "first_seen_seconds_in_source_clip",
             "counter_read_count", "supporting_elimination_reads",
+            "downed_context_notification_groups",
         ])
         writer.writeheader()
         for event in result["candidate_kills"]:
@@ -307,13 +491,16 @@ def write_report(result: dict[str, Any]) -> None:
                 "first_seen_seconds_in_source_clip": event.get("first_seen_seconds_in_source_clip"),
                 "counter_read_count": event["counter_read_count"],
                 "supporting_elimination_reads": len(event["elimination_support"]),
+                "downed_context_notification_groups": len(
+                    event["downed_context"]["related_notification_group_ids"]
+                ),
             })
 
 
 def main() -> int:
     import argparse
     parser = argparse.ArgumentParser(
-        description="Interpreta contadores do HUD e separa derrubos de kills, sem IA."
+        description="Interpreta contadores e agrupa notificações persistentes de HUD, sem IA."
     )
     parser.add_argument("--window", default="W07")
     args = parser.parse_args()
