@@ -52,6 +52,21 @@ class ContractTests(unittest.TestCase):
         self.assertEqual([x["reason"] for x in first[:3]],
                          ["uniform_1", "uniform_2", "uniform_3"])
 
+    def test_vod_windows_enforce_60_second_minimum_separation(self):
+        # Dense high visual activity around 350–390 s must not produce
+        # three nearly adjacent windows in the same engagement.
+        activity = [
+            (float(i * 10 + 5), 0.95 if 340 <= i * 10 + 5 <= 400 else 0.2 + (i % 5) * 0.01)
+            for i in range(90)
+        ]
+        with patch.object(poc_qwen, "light_activity", return_value=activity):
+            chosen = poc_qwen.choose_vod_centers(Path("unused.mp4"), 900.0)
+        centers = [row["center"] for row in chosen]
+        self.assertEqual(len(centers), 6)
+        for index, center in enumerate(centers):
+            for other in centers[index + 1:]:
+                self.assertGreaterEqual(abs(center - other), 60.0)
+
     def test_selection_contains_six_vod_windows_and_one_per_clip(self):
         sources = [{"id": "vod", "path": "unused.mp4", "duration_seconds": 900.0}]
         sources.extend({"id": f"clip{i}", "duration_seconds": 60.0} for i in range(1, 7))
