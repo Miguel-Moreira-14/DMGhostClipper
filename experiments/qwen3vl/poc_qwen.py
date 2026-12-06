@@ -247,7 +247,18 @@ def request_json(method: str, path: str, payload: dict | None = None, timeout: f
             response = client.get(OLLAMA + path)
         else:
             response = client.post(OLLAMA + path, json=payload or {})
-        response.raise_for_status()
+        if response.is_error:
+            # Keep Ollama's diagnostic body: the status line alone is not actionable.
+            try:
+                error_payload = response.json()
+                if isinstance(error_payload, dict):
+                    detail = str(error_payload.get("error") or json.dumps(error_payload, ensure_ascii=False))
+                else:
+                    detail = str(error_payload)
+            except ValueError:
+                detail = response.text.strip()
+            detail = detail[:4000] if detail else "(corpo de resposta vazio)"
+            raise RuntimeError(f"Ollama HTTP {response.status_code} em {path}: {detail}")
         return response.json()
 
 def model_catalog() -> dict[str, Any]:
