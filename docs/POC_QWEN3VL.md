@@ -21,3 +21,10 @@ Validação JSON e índices separada da avaliação factual. Revisão cega corre
 Consultar `scripts/poc-qwen-setup.ps1`. Requer 2 GB livres na unidade do projeto e 10 GB na unidade de armazenamento de modelos Ollama. Cria um venv independente e instala apenas dependências da PoC. Antes do download Qwen, verifica que `gemma3:4b` está instalado e declara visão. Não atualiza drivers nem Ollama. Os testes unitários e a compilação sintática são executados antes de qualquer download Qwen.
 
 Depois de abrir `output/review.html` e exportar a avaliação, copiar o ficheiro exportado para `output/review-results.json`; o comando `report` gera `report-summary.json` e `report.md`.
+
+## Ensaio OCR do HUD — sem modelo generativo
+
+Para o excerto já criado em W07, existe um caminho alternativo independente do Qwen/Gemma: `experiments/qwen3vl/warzone_hud_scan.py`. Extrai frames a 4 FPS e usa o OCR Windows em inglês sobre duas regiões ampliadas 2× (killfeed superior direito e placa central), além de uma leitura de ecrã completo a 1 FPS. Os dados ficam em `hud-scan/` dentro do diretório de saída definido por `DMGHOST_QWEN_OUT`. Não usa Ollama, rede, nem altera os vídeos originais.
+
+A frequência e ampliação foram escolhidas como hipótese de engenharia com base no changelog público do WZ Defender: https://wzcontrol.app/en/defender/changelog.html (entrada v0.12.90, 8 de novembro de 2026, que descreve killfeed a 4 Hz e ampliação 2× para texto de cerca de 9 px). Isto não demonstra equivalência nem precisão do scanner experimental.
+
