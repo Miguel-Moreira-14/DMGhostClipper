@@ -11,6 +11,8 @@ $driveLetter = (Split-Path -Qualifier $root).TrimEnd(':')
 $drive = Get-PSDrive -Name $driveLetter -ErrorAction Stop
 if ($drive.Free -lt 10GB) { throw 'São necessários pelo menos 10 GB livres na unidade do projeto.' }
 
+if (-not (Get-Command py -ErrorAction SilentlyContinue)) { throw 'Python Launcher (py) não encontrado.' }
+
 try {
     $health = Invoke-RestMethod -Uri "$ollama/api/version" -TimeoutSec 5
 } catch {
@@ -18,7 +20,7 @@ try {
 }
 if (-not $health.version) { throw 'A resposta do Ollama não contém uma versão válida.' }
 
-if (-not (Get-Command py -ErrorAction SilentlyContinue)) { throw 'Python Launcher (py) não encontrado.' }
+if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) { throw 'Executável Ollama não encontrado no PATH.' }
 if (-not (Test-Path $python)) {
     & py -3.12 -m venv $venv
     if ($LASTEXITCODE -ne 0) { throw 'Falha ao criar o ambiente virtual isolado.' }
@@ -28,6 +30,11 @@ if ($LASTEXITCODE -ne 0) { throw 'A PoC exige Python 3.12 no ambiente virtual.' 
 
 & $python -m pip install --disable-pip-version-check -r (Join-Path $exp 'requirements.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Falha ao instalar dependências exclusivamente no venv da PoC.' }
+
+& $python -m py_compile (Join-Path $exp 'poc_qwen.py')
+if ($LASTEXITCODE -ne 0) { throw 'Erro de sintaxe no executor da PoC.' }
+& $python -m unittest discover -s $exp -p 'test_poc_qwen.py' -v
+if ($LASTEXITCODE -ne 0) { throw 'Os testes isolados da PoC falharam; o modelo não será descarregado.' }
 
 $tags = Invoke-RestMethod -Uri "$ollama/api/tags" -TimeoutSec 10
 $prefix = $model + ':'
