@@ -267,9 +267,9 @@ def validate_payload(obj: Any) -> list[str]:
             errors.append("observations_missing_indices")
         elif any(type(i) is not int or i < 0 or i > 6 for i in indices) or len(set(indices)) != len(indices):
             errors.append("observations_invalid_indices")
-        if not isinstance(row.get("region"), str) or not isinstance(row.get("description"), str):
+        if "region" not in row or "description" not in row or not isinstance(row.get("region"), str) or not isinstance(row.get("description"), str):
             errors.append("observations_invalid_text_fields")
-        if row.get("literal_text") is not None and not isinstance(row.get("literal_text"), str):
+        if "literal_text" not in row or (row.get("literal_text") is not None and not isinstance(row.get("literal_text"), str)):
             errors.append("observations_invalid_literal_text")
     allowed = {"kill", "double_kill", "triple_kill", "team_wipe", "intense_combat", "clutch", "victory", "funny", "unknown"}
     for row in proposals:
@@ -412,6 +412,8 @@ def run_experiment() -> dict[str, Any]:
     selected_models = [key for key in ("qwen", "gemma") if catalog[key].get("vision")]
     if "qwen" not in selected_models:
         raise RuntimeError("Qwen não está disponível para a experiência.")
+    if "gemma" not in selected_models:
+        raise RuntimeError("Gemma 3 4B com visão não está disponível. Comparação emparelhada cancelada antes de qualquer inferência.")
     write_json(OUT / "model-catalog.json", catalog)
     result_count = 0
     sampler = ResourceSampler()
