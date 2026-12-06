@@ -452,6 +452,11 @@ def run_review(
         "output": str(output_path),
     }
     atomic_write_json(scan_dir / "qwen-candidate-review-summary.json", summary)
+    if len(final_rows) != len(tasks) or valid_count != len(tasks):
+        raise RuntimeError(
+            f"Revisão incompleta: {valid_count}/{len(tasks)} respostas válidas. "
+            "Os resultados parciais foram guardados; volta a executar com --resume."
+        )
     return summary
 
 
