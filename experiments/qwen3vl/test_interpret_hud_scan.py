@@ -81,19 +81,27 @@ class HudInterpretationTests(unittest.TestCase):
             self.make_row(30.0, "full_frame", "+150 Enemy Downed"),
             self.make_row(31.0, "full_frame", "+150 Enemy Downed"),
             self.make_row(32.0, "full_frame", "+150 Enemy Downed"),
-            self.make_row(32.25, "score_notifications_right", "+100 Elimination\n+150 Enemy Downed"),
-            self.make_row(33.5, "score_notifications_right", "+100 Elimination\n+150 Enemy Downed"),
-            self.make_row(34.75, "score_notifications_right", "+100 Elimination\n+150 Enemy Downed"),
             self.make_row(35.0, "full_frame", "+100 Elimination\n+150 Enemy Downed"),
+            self.make_row(32.25, "score_notifications_right", "+100 Elimination\n+150 Enemy Downed"),
+            self.make_row(32.5, "score_notifications_right", "+100 Elimination\n+150 Enemy Downed"),
+            self.make_row(33.5, "score_notifications_right", "+10 Elimination\n+150 Enemy Downed"),
+            self.make_row(34.25, "score_notifications_right", "+100 Elimination\n+150 Enemy Downed"),
+            self.make_row(34.5, "score_notifications_right", "+100 Elimination\n+150 Enemy Downed"),
+            self.make_row(34.75, "score_notifications_right", "+100 Elimination\n+150 Enemy Downed"),
+            self.make_row(35.0, "score_notifications_right", "+100 Elimination\n+150 Enemy Downed"),
+            self.make_row(35.25, "score_notifications_right", "+100 Elimination\n+150 Enemy Downed"),
         ]
         result = interpret_hud_scan.interpret_records(rows, window_id="CLIP1_FULL")
-        self.assertEqual(result["summary"]["downed_signal_reads"], 9)
+        self.assertEqual(result["summary"]["downed_signal_reads"], 14)
         self.assertEqual(result["summary"]["downed_notification_groups"], 1)
         self.assertEqual(result["summary"]["downed_signals_not_counted"], 1)
         group = result["downed_notification_groups"][0]
-        self.assertEqual(group["read_count"], 9)
+        self.assertEqual(group["read_count"], 14)
         self.assertEqual(group["first_seen_seconds"], 28.0)
         self.assertEqual(group["last_seen_seconds"], 35.0)
+        self.assertEqual(
+            result["summary"]["elimination_points_notification_groups"], 1
+        )
 
     def test_elimination_points_and_enemy_downed_are_separate_signal_types(self):
         rows = [
