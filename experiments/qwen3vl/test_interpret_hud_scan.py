@@ -130,6 +130,11 @@ class HudInterpretationTests(unittest.TestCase):
     def test_kill_counter_reports_temporal_downed_context_without_claiming_target_match(self):
         rows = [
             self.make_row(28.0, "full_frame", "+150 Enemy Downed"),
+            self.make_row(29.0, "full_frame", "+150 Enemy Downed"),
+            self.make_row(30.0, "full_frame", "+150 Enemy Downed"),
+            self.make_row(31.0, "full_frame", "+150 Enemy Downed"),
+            self.make_row(32.0, "full_frame", "+150 Enemy Downed"),
+            self.make_row(32.25, "score_notifications_right", "+150 Enemy Downed"),
             self.make_row(32.5, "kill_confirmation_bottom_center", "17TH KILL ELIMINATED:"),
         ]
         result = interpret_hud_scan.interpret_records(rows, window_id="CLIP1_FULL")
