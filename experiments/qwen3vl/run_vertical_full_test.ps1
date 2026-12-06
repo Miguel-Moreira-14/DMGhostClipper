@@ -57,7 +57,6 @@ if (Test-Path -LiteralPath $OutputDirectory) {
     }
 } else {
     if ($Resume) { throw "Não existe uma análise para retomar em: $OutputDirectory" }
-    New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
 }
 
 $PreviousOutput = $env:DMGHOST_QWEN_OUT
@@ -72,6 +71,10 @@ try {
     Write-Host '===== PRÉ-VERIFICAÇÃO QWEN LOCAL =====' -ForegroundColor Cyan
     & $Py '.\experiments\qwen3vl\review_vertical_candidates.py' --check-model
     if ($LASTEXITCODE -ne 0) { throw 'O Qwen local não passou a pré-verificação. Não iniciei a varredura.' }
+
+    if (-not (Test-Path -LiteralPath $OutputDirectory)) {
+        New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
+    }
 
     Write-Host ''
     Write-Host '===== VARREDURA INTEGRAL DO HUD (4 FPS) =====' -ForegroundColor Cyan
