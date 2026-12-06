@@ -186,9 +186,8 @@ textarea { min-height:64px; resize:vertical; }
 <h1>Revisão manual — notificações ENEMY KILLED</h1>
 <div class="meta">Relatório: __REPORT_NAME__ · Vídeo: __VIDEO_NAME__ · Janelas: <span id="window-count"></span></div>
 <div class="notice">
-<strong>Importante:</strong> estas são janelas para revisão humana, não um resultado automático de kills.
-Leituras próximas foram agrupadas apenas para evitar rever repetidamente imagens quase iguais.
-Confirma uma kill apenas quando a gravação mostrar evidência suficiente, especialmente a evolução do contador do jogo.
+<strong>Importante:</strong> revê diretamente o texto no vídeo vertical. Esta página serve para validar se a notificação lida pelo Qwen aparece mesmo na imagem. Este recorte vertical não mostra um contador de kills, por isso não é pedido qualquer valor de contador.
+Leituras próximas foram agrupadas apenas para evitar rever repetidamente imagens quase iguais. Uma notificação validada visualmente é evidência do HUD; esta revisão não verifica estatísticas da partida nem identidade do alvo.
 As anotações ficam neste browser; usa «Exportar revisão» para guardar um ficheiro JSON.
 </div>
 <div class="layout">
@@ -212,14 +211,14 @@ const windows = JSON.parse(document.getElementById("review-data").textContent);
 const video = document.getElementById("source-video");
 const container = document.getElementById("review-windows");
 const saveState = document.getElementById("save-state");
-const storageKey = "dmghostclipper-manual-review-v1:" + location.pathname;
+const storageKey = "dmghostclipper-manual-review-visual-v2:" + location.pathname;
 let activeEndTime = null;
 let activeCard = null;
 const statusOptions = [
   ["pending", "Por rever"],
-  ["confirmed", "Confirmada — contador aumentou"],
-  ["rejected", "Rejeitada — sem aumento confirmado"],
-  ["uncertain", "Incerta — evidência insuficiente"]
+  ["visible", "ENEMY KILLED visível no vídeo"],
+  ["not_visible", "A leitura está incorreta — não aparece"],
+  ["uncertain", "Incerta — texto ilegível ou ambíguo"]
 ];
 let annotations = {};
 
@@ -237,7 +236,7 @@ function element(tag, className, text) {
 }
 
 function readAnnotation(id) {
-  return annotations[id] || {status:"pending", before:"", after:"", note:""};
+  return annotations[id] || {status:"pending", note:""};
 }
 
 function persist() {
@@ -331,46 +330,19 @@ function renderWindow(item) {
   });
   card.append(statusLabel);
 
-  const fields = element("div", "fields");
-  const beforeWrap = element("div");
-  const beforeLabel = element("label", "", "Contador antes (opcional)");
-  const beforeInput = element("input");
-  beforeInput.type = "text";
-  beforeInput.inputMode = "numeric";
-  beforeInput.placeholder = "Ex.: 4";
-  beforeInput.value = annotation.before || "";
-  beforeLabel.append(beforeInput);
-  beforeWrap.append(beforeLabel);
-
-  const afterWrap = element("div");
-  const afterLabel = element("label", "", "Contador depois (opcional)");
-  const afterInput = element("input");
-  afterInput.type = "text";
-  afterInput.inputMode = "numeric";
-  afterInput.placeholder = "Ex.: 5";
-  afterInput.value = annotation.after || "";
-  afterLabel.append(afterInput);
-  afterWrap.append(afterLabel);
-  fields.append(beforeWrap, afterWrap);
-  card.append(fields);
-
-  const noteLabel = element("label", "", "Notas");
+  const noteLabel = element("label", "", "Texto efetivamente visível / notas");
   const note = element("textarea");
-  note.placeholder = "Ex.: contador passa de 4 para 5; notificação visível...";
+  note.placeholder = "Regista o texto que consegues ler diretamente no vídeo, por exemplo ENEMY KILLED ou ELIMINATION...";
   note.value = annotation.note || "";
   noteLabel.append(note);
   card.append(noteLabel);
 
   function saveFields() {
-    annotation.before = beforeInput.value;
-    annotation.after = afterInput.value;
     annotation.note = note.value;
     annotation.status = status.value;
     annotations[item.review_id] = annotation;
     persist();
   }
-  beforeInput.addEventListener("input", saveFields);
-  afterInput.addEventListener("input", saveFields);
   note.addEventListener("input", saveFields);
   return card;
 }
@@ -388,7 +360,7 @@ document.getElementById("export-review").addEventListener("click", () => {
     report: "__REPORT_NAME__",
     video: "__VIDEO_NAME__",
     exported_at: new Date().toISOString(),
-    warning: "Anotações manuais; não representam automaticamente kills confirmadas.",
+    warning: "Revisão visual das notificações HUD; não verifica o contador ou as estatísticas da partida.",
     review_windows: windows,
     annotations: annotations
   };
@@ -444,7 +416,7 @@ def main() -> int:
     output_path = (
         args.output.expanduser().resolve()
         if args.output is not None
-        else scan_dir / "manual-kill-review.html"
+        else scan_dir / "manual-kill-review-visual.html"
     )
     if output_path.exists():
         raise FileExistsError(
