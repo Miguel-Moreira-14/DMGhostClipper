@@ -92,6 +92,40 @@ class ContractTests(unittest.TestCase):
     def test_inference_endpoint_is_loopback_literal(self):
         self.assertEqual(poc_qwen.OLLAMA, "http://127.0.0.1:11434")
 
+    def test_retry_context_reserves_generation_headroom(self):
+        self.assertEqual(poc_qwen.NUM_CTX, 16384)
+        self.assertEqual(poc_qwen.NUM_PREDICT, 1200)
+        self.assertGreater(poc_qwen.NUM_CTX, 8192)
+
+    def test_request_json_includes_ollama_error_body(self):
+        class FakeResponse:
+            is_error = True
+            status_code = 400
+            text = '{"error":"prompt exceeds available context"}'
+
+            def json(self):
+                return {"error": "prompt exceeds available context"}
+
+        class FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                return False
+
+            def post(self, url, json):
+                return FakeResponse()
+
+        with patch.object(poc_qwen.httpx, "Client", return_value=FakeClient()):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                r"Ollama HTTP 400 em /api/chat: prompt exceeds available context"
+            ):
+                poc_qwen.request_json("POST", "/api/chat", {"model": "test"})
+
 
 if __name__ == "__main__":
     unittest.main()
