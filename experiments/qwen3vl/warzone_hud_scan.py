@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import hashlib
 import json
 import re
@@ -11,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageEnhance, ImageOps
+from PIL import Image, ImageEnhance
 
 EXP = Path(__file__).resolve().parent
 OUT_OVERRIDE = __import__("os").environ.get("DMGHOST_QWEN_OUT", "").strip()
@@ -167,6 +166,7 @@ def scan(video: Path, fps: int = FPS) -> Path:
         raise ValueError("Este ensaio está fixado em 4 FPS para reproduzir a frequência do killfeed documentada.")
     if not OUT.exists():
         raise FileNotFoundError(f"Pasta de resultados não existe: {OUT}")
+    language = choose_english_language()
     folder = OUT / "hud-scan"
     if folder.exists():
         raise FileExistsError(f"A pasta já existe e não será sobrescrita: {folder}")
@@ -174,7 +174,6 @@ def scan(video: Path, fps: int = FPS) -> Path:
 
     source_hash = sha256(video)
     frames = extract_frames(video, folder, fps)
-    language = choose_english_language()
     worker = WindowsOCR(language)
     records: list[dict[str, Any]] = []
     timeline: list[str] = []
