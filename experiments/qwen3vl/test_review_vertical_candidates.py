@@ -15,6 +15,7 @@ from review_vertical_candidates import (
 class ReviewVerticalCandidatesTests(unittest.TestCase):
     def test_build_review_tasks_sorts_and_preserves_group_metadata(self):
         data = {
+            "region": "downed_elimination_banner",
             "groups": [
                 {
                     "group_id": "VHG-002",
@@ -37,6 +38,7 @@ class ReviewVerticalCandidatesTests(unittest.TestCase):
 
     def test_build_review_tasks_merges_duplicate_frame_membership(self):
         data = {
+            "region": "downed_elimination_banner",
             "groups": [
                 {
                     "group_id": "VHG-001",
