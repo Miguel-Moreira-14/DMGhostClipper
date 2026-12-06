@@ -55,6 +55,45 @@ class VerticalHudSemanticsTests(unittest.TestCase):
             "downed_and_elimination_notifications",
         )
 
+    def test_explicit_enemy_killed_text_is_classified_as_notification_only(self):
+        result = classify_frame(frame_result(
+            120, 30.0, ["VHG-008"], [("ENEMY KILLED", "yellow")]
+        ))
+        self.assertEqual(result["classification"], "enemy_killed_notification_only")
+        self.assertTrue(result["signals"]["enemy_killed"])
+        self.assertFalse(result["kill_confirmed_by_this_stage"])
+
+    def test_standalone_killed_word_is_not_promoted_to_enemy_killed(self):
+        result = classify_frame(frame_result(
+            121, 30.25, ["VHG-009"], [("150 XP", "cyan"), ("KILLED", "yellow")]
+        ))
+        self.assertFalse(result["signals"]["enemy_killed"])
+        self.assertEqual(
+            result["classification"],
+            "other_hud_text_or_unclassified",
+        )
+
+    def test_short_enemy_down_text_is_recognized_as_downed_notification(self):
+        result = classify_frame(frame_result(
+            122, 30.5, ["VHG-010"], [("ENEMY DOWN", "yellow")]
+        ))
+        self.assertTrue(result["signals"]["enemy_downed"])
+        self.assertEqual(result["classification"], "downed_notification_only")
+        self.assertFalse(result["kill_confirmed_by_this_stage"])
+
+    def test_enemy_killed_plus_elimination_keeps_both_signals(self):
+        result = classify_frame(frame_result(
+            123, 30.75, ["VHG-011"],
+            [("ENEMY KILLED", "yellow"), ("ELIMINATION", "yellow")],
+        ))
+        self.assertTrue(result["signals"]["enemy_killed"])
+        self.assertTrue(result["signals"]["elimination"])
+        self.assertEqual(
+            result["classification"],
+            "enemy_killed_and_elimination_notifications",
+        )
+        self.assertFalse(result["kill_confirmed_by_this_stage"])
+
     def test_explicit_double_kill_text_is_classified_without_temporal_inference(self):
         result = classify_frame(frame_result(
             110, 27.5, ["VHG-005"], [("DOUBLE KILL", "yellow")]
