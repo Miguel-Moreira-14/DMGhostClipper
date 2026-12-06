@@ -1,0 +1,47 @@
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$exp = Join-Path $root 'experiments\qwen3vl'
+$venv = Join-Path $exp '.venv'
+$python = Join-Path $venv 'Scripts\python.exe'
+$model = 'qwen3-vl:4b-instruct'
+$ollama = 'http://127.0.0.1:11434'
+
+if (-not (Test-Path $exp)) { throw "Pasta da PoC não existe: $exp" }
+$driveLetter = (Split-Path -Qualifier $root).TrimEnd(':')
+$drive = Get-PSDrive -Name $driveLetter -ErrorAction Stop
+if ($drive.Free -lt 10GB) { throw 'São necessários pelo menos 10 GB livres na unidade do projeto.' }
+
+try {
+    $health = Invoke-RestMethod -Uri "$ollama/api/version" -TimeoutSec 5
+} catch {
+    throw 'O Ollama não está acessível em 127.0.0.1:11434. Inicia o serviço manualmente e volta a executar este script.'
+}
+if (-not $health.version) { throw 'A resposta do Ollama não contém uma versão válida.' }
+
+if (-not (Get-Command py -ErrorAction SilentlyContinue)) { throw 'Python Launcher (py) não encontrado.' }
+if (-not (Test-Path $python)) {
+    & py -3.12 -m venv $venv
+    if ($LASTEXITCODE -ne 0) { throw 'Falha ao criar o ambiente virtual isolado.' }
+}
+& $python -c "import sys; assert sys.version_info[:2] == (3,12), sys.version"
+if ($LASTEXITCODE -ne 0) { throw 'A PoC exige Python 3.12 no ambiente virtual.' }
+
+& $python -m pip install --disable-pip-version-check -r (Join-Path $exp 'requirements.txt')
+if ($LASTEXITCODE -ne 0) { throw 'Falha ao instalar dependências exclusivamente no venv da PoC.' }
+
+$tags = Invoke-RestMethod -Uri "$ollama/api/tags" -TimeoutSec 10
+$prefix = $model + ':'
+$exists = @($tags.models | Where-Object { $_.name -eq $model -or $_.name.StartsWith($prefix) }).Count -gt 0
+if (-not $exists) {
+    Write-Host "A descarregar $model através do Ollama local..."
+    & ollama pull $model
+    if ($LASTEXITCODE -ne 0) { throw 'Download do Qwen falhou. Não foi feita qualquer atualização do sistema.' }
+}
+
+$show = Invoke-RestMethod -Method Post -Uri "$ollama/api/show" -ContentType 'application/json' -Body (@{model=$model} | ConvertTo-Json)
+if ($show.capabilities -notcontains 'vision') { throw 'O modelo não declara capacidade vision.' }
+Write-Host ''
+Write-Host "PoC preparada: $exp"
+Write-Host "Ollama: $($health.version)"
+Write-Host "Modelo validado: $model"
+Write-Host 'Nenhum vídeo foi analisado. Consulta docs\POC_QWEN3VL.md para os próximos comandos.'
