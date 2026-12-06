@@ -20,6 +20,32 @@ This experiment is intentionally independent from the DMGhost Clipper applicatio
 
 The Qwen setup creates a standalone venv and downloads only `qwen3-vl:4b-instruct` through the already installed local Ollama. It does not update Ollama, drivers, or global Python packages.
 
+
+## Warzone HUD scan (sem IA generativa)
+
+Antes de gastar mais inferência, analisar W07 com OCR local do HUD a 4 FPS. O scanner:
+- extrai 4 frames por segundo do excerto;
+- amplia 2× a região superior direita (killfeed) e a zona central onde pode aparecer a placa de eliminação;
+- faz OCR inglês local com o motor Windows;
+- guarda cada leitura, caixas de texto, hashes, timestamps e uma timeline de alterações;
+- não chama Ollama, não envia dados para a rede e não declara kills confirmadas automaticamente.
+
+Executar a partir da raiz do clone, com o ambiente de saída do piloto ativo:
+
+```powershell
+$env:DMGHOST_QWEN_OUT = 'E:\Projectos\DMGhostClipper-QwenPoC\experiments\qwen3vl\output-ctx16k'
+$py = '.\experiments\qwen3vl\.venv\Scripts\python.exe'
+& $py .\experiments\qwen3vl\warzone_hud_scan.py
+```
+
+Por omissão analisa `review-clips/W07.mp4`. Resultado: `hud-scan/summary.json`, `hud-scan/timeline.txt`, `hud-scan/ocr.jsonl` e recortes PNG. A pasta não é sobrescrita; elimina-a apenas depois de guardares o diagnóstico, se precisares de repetir.
+
+A configuração segue uma referência pública específica do Modern Warfare 4: o changelog do [WZ Defender](https://wzcontrol.app/en/defender/changelog.html) documenta OCR do killfeed a 4 Hz, ampliação 2× devido a texto de cerca de 9 px e regras próprias para distinguir derrubos de eliminações. O scanner é uma implementação experimental independente; não copia código nem pressupõe que o OCR local obtenha a mesma precisão.
+
+## Ferramenta externa de referência
+
+O [WZ Defender](https://wzcontrol.app/en/) é uma aplicação Windows gratuita, sem conta, com deteção de kills/mortes em tempo real e gravação automática. A versão publicada no site em 5 de dezembro de 2026 é a v0.13.168. Requer Warzone em Fullscreen Borderless e HUD em inglês; a aplicação é beta e o próprio autor não garante compatibilidade com qualquer estado do anti-cheat. É uma referência prática para partidas futuras, não um importador comprovado dos vídeos antigos W07.
+
 ## Context-limit retry
 
 The first run used `num_ctx=8192`; its Qwen calls consumed 7,946–7,960 prompt tokens and left only 232–246 generation tokens. The retry keeps the original seven 1280-pixel frames and requests `num_ctx=16384` with `num_predict=1200`. It does not modify or delete the first run.
