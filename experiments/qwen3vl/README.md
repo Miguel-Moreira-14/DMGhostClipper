@@ -130,3 +130,27 @@ If Gemma is unavailable, the script reports that it can only test Qwen and the d
 Copy the downloaded blind review file to `experiments/qwen3vl/output/review-results.json` before generating the review summary with human judgements. No precision/recall is calculated from this sample.
 
 The setup preflights that the existing `gemma3:4b` model is installed and declares vision before downloading Qwen. It stops before the Qwen download if the comparator is missing.
+
+
+## Agrupar notificações HUD e reconstruir a sequência
+
+O interpretador interpret_hud_scan.py separa três sinais visuais:
+- enemy_downed: texto Enemy Downed / Downed;
+- elimination_points: notificações numéricas como +100 Elimination;
+- elimination_confirmation: cartão ELIMINATED.
+
+Leituras consecutivas da mesma classe de notificação, separadas por até 1,25 s, são agrupadas num único grupo de notificação persistente. O relatório distingue o número de leituras OCR (downed_signal_reads) do número de grupos (downed_notification_groups). Um grupo não corresponde necessariamente a um operador único; é apenas uma notificação do HUD observada repetidamente.
+
+Cada contador ordinal de kill continua a ser um candidato independente. Se existir um grupo Enemy Downed antes ou durante o contador, o relatório regista apenas contexto temporal (downed_context). Não associa automaticamente a kill ao mesmo operador nem classifica automaticamente um finish: a identidade do alvo exige evidência adicional que o OCR atual não fornece.
+
+Para reprocessar as leituras já guardadas, sem executar OCR nem FFmpeg:
+
+~~~powershell
+$Project = 'E:\Projectos\DMGhostClipper-QwenPoC'
+Set-Location $Project
+$env:DMGHOST_QWEN_OUT = Join-Path $Project 'experiments\qwen3vl\output-clip1-full'
+$py = '.\experiments\qwen3vl\.venv\Scripts\python.exe'
+& $py .\experiments\qwen3vl\interpret_hud_scan.py --window CLIP1_FULL
+if ($LASTEXITCODE -ne 0) { throw 'Falha ao interpretar OCR existente.' }
+Get-Content "$env:DMGHOST_QWEN_OUT\hud-scan\event-report.json" -Raw
+~~~
