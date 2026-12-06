@@ -8,7 +8,8 @@ from typing import Any
 
 
 PATTERNS = {
-    "enemy_downed": re.compile(r"\bENEMY\s+DOWNED\b", re.IGNORECASE),
+    "enemy_downed": re.compile(r"\bENEMY\s+DOWN(?:ED)?\b", re.IGNORECASE),
+    "enemy_killed": re.compile(r"\bENEMY\s+KILLED\b", re.IGNORECASE),
     "elimination": re.compile(r"\bELIMINAT(?:ION|ED)\b", re.IGNORECASE),
     "double_kill": re.compile(r"\bDOUBLE\s+KILL\b", re.IGNORECASE),
     "triple_kill": re.compile(r"\bTRIPLE\s+KILL\b", re.IGNORECASE),
@@ -56,6 +57,10 @@ def classify_frame(result: dict[str, Any]) -> dict[str, Any]:
         classification = "triple_kill_notification_only"
     elif signals["double_kill"]:
         classification = "double_kill_notification_only"
+    elif signals["enemy_killed"] and signals["elimination"]:
+        classification = "enemy_killed_and_elimination_notifications"
+    elif signals["enemy_killed"]:
+        classification = "enemy_killed_notification_only"
     elif signals["enemy_downed"] and signals["elimination"]:
         classification = "downed_and_elimination_notifications"
     elif signals["enemy_downed"]:
@@ -132,6 +137,18 @@ def classify_group(
         interpretation = (
             "Foi reconhecido texto explícito DOUBLE KILL no HUD. "
             "A categoria deriva do texto, não de uma contagem temporal de eventos."
+        )
+    elif signals["enemy_killed"] and signals["elimination"]:
+        classification = "enemy_killed_and_elimination_notifications"
+        interpretation = (
+            "Foram reconhecidos ENEMY KILLED e ELIMINATION no texto do HUD. "
+            "Isto continua a ser evidência de notificação, não uma kill confirmada pelo contador."
+        )
+    elif signals["enemy_killed"]:
+        classification = "enemy_killed_notification_only"
+        interpretation = (
+            "Foi reconhecido texto explícito ENEMY KILLED no HUD. "
+            "É uma notificação candidata, não uma contagem verificada de kills."
         )
     elif signals["enemy_downed"] and signals["elimination"]:
         classification = "downed_and_elimination_notifications"
@@ -274,12 +291,21 @@ def main() -> int:
     )
     parser.add_argument("--scan-dir", required=True, type=Path)
     parser.add_argument("--source-offset-seconds", type=float)
+    parser.add_argument(
+        "--output",
+        type=Path,
+        help="Escreve o relatório num novo caminho sem substituir relatórios existentes.",
+    )
     args = parser.parse_args()
 
     scan_dir = args.scan_dir.expanduser().resolve(strict=True)
     candidates_path = scan_dir / "vertical-candidates.json"
     qwen_path = scan_dir / "qwen-candidate-review.json"
-    output_path = scan_dir / "vertical-semantic-report.json"
+    output_path = (
+        args.output.expanduser().resolve()
+        if args.output is not None
+        else scan_dir / "vertical-semantic-report.json"
+    )
 
     if output_path.exists():
         raise FileExistsError(f"Não vou substituir resultados existentes: {output_path}")
