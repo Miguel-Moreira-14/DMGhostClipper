@@ -20,8 +20,11 @@ import httpx
 from PIL import Image, ImageChops, ImageStat
 
 EXP = Path(__file__).resolve().parent
-OUT = EXP / "output"
+OUT_OVERRIDE = os.environ.get("DMGHOST_QWEN_OUT", "").strip()
+OUT = Path(OUT_OVERRIDE).expanduser().resolve() if OUT_OVERRIDE else EXP / "output"
 OLLAMA = "http://127.0.0.1:11434"
+NUM_CTX = 16384
+NUM_PREDICT = 1200
 SEED = 14062026
 MODELS = {"qwen": "qwen3-vl:4b-instruct", "gemma": "gemma3:4b"}
 SCHEMA = {
@@ -383,7 +386,7 @@ def infer_one(model_key: str, model_info: dict[str, Any], window: dict[str, Any]
     started = time.perf_counter()
     raw = request_json("POST", "/api/chat", {
         "model": model_info["name"], "stream": False, "format": SCHEMA, "keep_alive": "5m",
-        "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 800},
+        "options": {"temperature": 0, "num_ctx": NUM_CTX, "num_predict": NUM_PREDICT},
         "messages": [{"role": "user", "content": prompt, "images": images}]
     })
     elapsed = time.perf_counter() - started
@@ -400,6 +403,7 @@ def infer_one(model_key: str, model_info: dict[str, Any], window: dict[str, Any]
         errors.append("response_truncated")
     return {"model_key": model_key, "model": model_info["name"], "model_digest": model_info["digest"],
             "window_id": window["window_id"], "repeat": repeat, "elapsed_seconds": elapsed,
+            "num_ctx": NUM_CTX, "num_predict": NUM_PREDICT,
             "done_reason": raw.get("done_reason"), "prompt_eval_count": raw.get("prompt_eval_count"),
             "eval_count": raw.get("eval_count"), "total_duration_ns": raw.get("total_duration"),
             "load_duration_ns": raw.get("load_duration"), "prompt_eval_duration_ns": raw.get("prompt_eval_duration"),
@@ -412,6 +416,76 @@ def infer_one(model_key: str, model_info: dict[str, Any], window: dict[str, Any]
 def write_json(path: Path, value: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+
+def run_pilot() -> dict[str, Any]:
+    """Run one paired diagnostic window without touching prior full-run results."""
+    target = OUT / "pilot-results.jsonl"
+    if target.exists():
+        raise RuntimeError("pilot-results.jsonl já existe; não vou sobrescrever o piloto.")
+    if (OUT / "results.jsonl").exists():
+        raise RuntimeError("results.jsonl já existe nesta pasta. Usa uma pasta de saída nova para o piloto.")
+
+    manifest = json.loads((OUT / "manifest.json").read_text(encoding="utf-8"))
+    selection = json.loads((OUT / "selection.json").read_text(encoding="utf-8"))
+    frames = json.loads((OUT / "frames.json").read_text(encoding="utf-8"))
+    if len(selection.get("windows", [])) != 12 or len(frames) != 12:
+        raise RuntimeError("Manifesto experimental inválido: são obrigatórias 12 janelas.")
+
+    for source in manifest["sources"]:
+        path = Path(source["path"])
+        if digest(path) != source["sha256"]:
+            raise RuntimeError(f"Hash do original não coincide com o manifesto: {path.name}")
+
+    # W07 was the first window that failed with HTTP 400 in the previous run.
+    window = next((item for item in frames if item.get("window_id") == "W07"), None)
+    if window is None or len(window.get("frames", [])) != 7:
+        raise RuntimeError("A janela-piloto W07 não contém os sete frames esperados.")
+    for item in window["frames"]:
+        path = OUT / item["file"]
+        if not path.is_file() or digest(path) != item["sha256"]:
+            raise RuntimeError(f"Hash do frame-piloto não coincide: {item['file']}")
+    clip = OUT / window["review_clip"]
+    if not clip.is_file() or digest(clip) != window["review_clip_sha256"]:
+        raise RuntimeError(f"Hash do excerto-piloto não coincide: {window['review_clip']}")
+
+    catalog = model_catalog()
+    if not catalog["qwen"]["installed"] or not catalog["qwen"]["vision"]:
+        raise RuntimeError("Qwen3-VL 4B não está instalado ou não declara visão.")
+    if not str(catalog["qwen"].get("digest") or "").startswith("84f7ed8042fa"):
+        raise RuntimeError("O digest do Qwen não corresponde ao prefixo fixado na auditoria; piloto bloqueado.")
+    if not catalog["gemma"]["installed"] or not catalog["gemma"]["vision"]:
+        raise RuntimeError("Gemma 3 4B com visão não está disponível; piloto emparelhado cancelado.")
+    write_json(OUT / "model-catalog.json", catalog)
+
+    completed = 0
+    sampler = ResourceSampler()
+    sampler.start()
+    try:
+        with target.open("x", encoding="utf-8") as stream:
+            for key in ("qwen", "gemma"):
+                try:
+                    result = infer_one(key, catalog[key], window, 1)
+                except Exception as exc:
+                    failure = {
+                        "model_key": key, "window_id": window["window_id"], "repeat": 1,
+                        "fatal_error": str(exc), "timestamp_unix": time.time()
+                    }
+                    stream.write(json.dumps(failure, ensure_ascii=False) + "\n")
+                    stream.flush()
+                    write_json(OUT / "partial-pilot.json", {
+                        "completed_calls": completed, "failure": failure,
+                        "warning": "Piloto interrompido no primeiro erro; resultados anteriores preservados."
+                    })
+                    print(f"Piloto interrompido em {key} {window['window_id']}: {exc}")
+                    break
+                stream.write(json.dumps(result, ensure_ascii=False) + "\n")
+                stream.flush()
+                completed += 1
+                print(f"Piloto {completed}/2: {key} {window['window_id']} — "
+                      f"{'JSON válido' if result['valid'] else 'inválido'} — {result['elapsed_seconds']:.1f}s")
+    finally:
+        write_json(OUT / "pilot-resource-samples.json", sampler.stop())
+    return {"calls_completed": completed, "results_path": str(target)}
 
 def run_experiment() -> dict[str, Any]:
     if (OUT / "results.jsonl").exists():
@@ -626,6 +700,7 @@ def main() -> None:
     p_manifest.add_argument("--clips", nargs=6, required=True)
     sub.add_parser("select")
     sub.add_parser("extract")
+    sub.add_parser("pilot")
     sub.add_parser("run")
     sub.add_parser("report")
     sub.add_parser("review")
@@ -654,6 +729,9 @@ def main() -> None:
         frames = extract_windows(manifest, selection)
         write_json(OUT / "frames.json", frames)
         print("Frames extraídos e verificados.")
+    elif args.command == "pilot":
+        result = run_pilot()
+        print(json.dumps(result, ensure_ascii=False, indent=2))
     elif args.command == "run":
         result = run_experiment()
         print(json.dumps({"calls_completed": result["calls"], "models": result["models"]},
