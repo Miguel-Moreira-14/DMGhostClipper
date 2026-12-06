@@ -407,7 +407,7 @@ def run_experiment() -> dict[str, Any]:
     catalog = model_catalog()
     if not catalog["qwen"]["installed"] or not catalog["qwen"]["vision"]:
         raise RuntimeError("Qwen3-VL 4B não está instalado ou não declara visão.")
-    if not catalog["qwen"].get("digest", "").startswith("84f7ed8042fa"):
+    if not str(catalog["qwen"].get("digest") or "").startswith("84f7ed8042fa"):
         raise RuntimeError("O digest do Qwen não corresponde ao prefixo fixado na auditoria; execução bloqueada.")
     selected_models = [key for key in ("qwen", "gemma") if catalog[key].get("vision")]
     if "qwen" not in selected_models:
