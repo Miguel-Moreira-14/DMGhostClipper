@@ -45,7 +45,12 @@ if (-not $exists) {
     if ($LASTEXITCODE -ne 0) { throw 'Download do Qwen falhou. Não foi feita qualquer atualização do sistema.' }
 }
 
-$show = Invoke-RestMethod -Method Post -Uri "$ollama/api/show" -ContentType 'application/json' -Body (@{model=$model} | ConvertTo-Json)
+$tags = Invoke-RestMethod -Uri "$ollama/api/tags" -TimeoutSec 10
+$tag = $tags.models | Where-Object { $_.name -eq $model -or $_.name.StartsWith($prefix) } | Select-Object -First 1
+if (-not $tag.digest -or -not $tag.digest.StartsWith('84f7ed8042fa')) {
+    throw 'O digest descarregado não corresponde ao prefixo fixado na auditoria. Modelo preservado, execução interrompida.'
+}
+$show = Invoke-RestMethod -Method Post -Uri "$ollama/api/show" -ContentType 'application/json' -Body (@{model=$tag.name} | ConvertTo-Json)
 if ($show.capabilities -notcontains 'vision') { throw 'O modelo não declara capacidade vision.' }
 Write-Host ''
 Write-Host "PoC preparada: $exp"
