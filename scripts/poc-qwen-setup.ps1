@@ -39,7 +39,7 @@ if ($LASTEXITCODE -ne 0) { throw 'A PoC exige Python 3.12 no ambiente virtual.' 
 & $python -m pip install --disable-pip-version-check -r (Join-Path $exp 'requirements.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Falha ao instalar dependências exclusivamente no venv da PoC.' }
 
-& $python -m py_compile (Join-Path $exp 'poc_qwen.py') (Join-Path $exp 'warzone_hud_scan.py')
+& $python -m py_compile (Join-Path $exp 'poc_qwen.py') (Join-Path $exp 'warzone_hud_scan.py') (Join-Path $exp 'interpret_hud_scan.py')
 if ($LASTEXITCODE -ne 0) { throw 'Erro de sintaxe no executor da PoC.' }
 & $python -m unittest discover -s $exp -p 'test_*.py' -v
 if ($LASTEXITCODE -ne 0) { throw 'Os testes isolados da PoC falharam; o modelo não será descarregado.' }
