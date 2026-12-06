@@ -494,6 +494,8 @@ def report_summary() -> dict[str, Any]:
     return summary
 
 def generate_review() -> Path:
+    if (OUT / "blind-key.json").exists():
+        raise RuntimeError("blind-key.json já existe; não vou alterar a correspondência dos identificadores.")
     rows = [r for r in load_results() if r.get("response") is not None]
     frames = json.loads((OUT / "frames.json").read_text(encoding="utf-8"))
     frame_by_id = {w["window_id"]: w for w in frames}
@@ -542,15 +544,21 @@ def main() -> None:
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     if args.command == "manifest":
+        if (OUT / "manifest.json").exists():
+            raise RuntimeError("manifest.json já existe; não vou substituir a identidade/hashes desta experiência.")
         obj = make_manifest(Path(args.vod), [Path(path) for path in args.clips])
         write_json(OUT / "manifest.json", obj)
         print("Manifesto criado com hashes SHA-256.")
     elif args.command == "select":
+        if (OUT / "selection.json").exists():
+            raise RuntimeError("selection.json já existe e está congelado; não vou substituí-lo.")
         manifest = json.loads((OUT / "manifest.json").read_text(encoding="utf-8"))
         selection = select_windows(manifest)
         write_json(OUT / "selection.json", selection)
         print("12 janelas congeladas. Confirma selection.json antes de extrair.")
     elif args.command == "extract":
+        if (OUT / "frames.json").exists():
+            raise RuntimeError("frames.json já existe; não vou substituir frames/excertos desta experiência.")
         manifest = json.loads((OUT / "manifest.json").read_text(encoding="utf-8"))
         selection = json.loads((OUT / "selection.json").read_text(encoding="utf-8"))
         if not selection.get("selection_frozen") or len(selection.get("windows", [])) != 12:
