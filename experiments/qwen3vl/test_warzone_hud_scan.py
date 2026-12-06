@@ -54,6 +54,26 @@ class WarzoneHudScanTests(unittest.TestCase):
             (626, 573, 1037, 783),
         )
 
+    def test_standard_profile_preserves_all_legacy_regions(self):
+        regions, pre_filter, full_frame_every = warzone_hud_scan.scan_profile("standard")
+        self.assertIs(regions, warzone_hud_scan.REGIONS)
+        self.assertIsNone(pre_filter)
+        self.assertEqual(full_frame_every, warzone_hud_scan.FULL_FRAME_EVERY)
+
+    def test_vertical_banner_profile_crops_webcam_and_scans_only_target_banner(self):
+        regions, pre_filter, full_frame_every = warzone_hud_scan.scan_profile("vertical_banner")
+        self.assertEqual(set(regions), {"downed_elimination_banner"})
+        self.assertEqual(pre_filter, "crop=1080:1398:0:522")
+        self.assertEqual(full_frame_every, 0)
+        self.assertEqual(
+            warzone_hud_scan.crop_box(1080, 1398, regions["downed_elimination_banner"]),
+            (626, 573, 1037, 783),
+        )
+
+    def test_unknown_scan_profile_is_rejected(self):
+        with self.assertRaises(ValueError):
+            warzone_hud_scan.scan_profile("unknown")
+
     def test_event_hint_recognizes_new_warzone_kill_card(self):
         self.assertTrue(warzone_hud_scan.EVENT_HINT.search("EnemyName 4TH KILL"))
         self.assertTrue(warzone_hud_scan.EVENT_HINT.search("ENEMY DOWNED EnemyName"))
