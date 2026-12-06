@@ -33,6 +33,24 @@ class HudInterpretationTests(unittest.TestCase):
         self.assertEqual([e["counter_read_count"] for e in result["candidate_kills"]], [4, 1])
         self.assertEqual(result["candidate_kills"][1]["counter_progression"]["increment"], 1)
 
+    def test_ocr_confusion_i7_is_preserved_as_ambiguous_17_candidate(self):
+        rows = [
+            self.make_row(34.0, "full_frame", "/)i7TH KILL ELIMINATED:"),
+            self.make_row(35.5, "center_kill_card", "18TH KILL"),
+            self.make_row(35.0, "full_frame", "ELIMINATED: PlayerB"),
+        ]
+        result = interpret_hud_scan.interpret_records(rows, window_id="CLIP1_FULL")
+        self.assertEqual(result["distinct_kill_counters"], [17, 18])
+        first, second = result["candidate_kills"]
+        self.assertEqual(first["counter_value"], 17)
+        self.assertEqual(first["status"], "ambiguous_counter_review_required")
+        self.assertEqual(first["counter_ambiguous_read_count"], 1)
+        self.assertEqual(first["counter_exact_read_count"], 0)
+        self.assertEqual(first["counter_progression"]["increment"], 1)
+        self.assertEqual(second["counter_value"], 18)
+        self.assertEqual(second["status"], "strong_candidate")
+        self.assertEqual(result["summary"]["ambiguous_counter_candidates"], 1)
+
     def test_same_persistent_counter_is_one_event_even_over_long_gap(self):
         rows = [
             self.make_row(1.0, "center_kill_card", "17TH KILL"),
