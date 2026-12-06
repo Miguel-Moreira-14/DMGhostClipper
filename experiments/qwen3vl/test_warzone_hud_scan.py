@@ -1,4 +1,6 @@
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -41,6 +43,28 @@ class WarzoneHudScanTests(unittest.TestCase):
             warzone_hud_scan.normalize("  Enemy   Downed\nPlayer "),
             "ENEMY DOWNED PLAYER",
         )
+
+    def test_completed_tasks_identifies_frame_and_region_pairs(self):
+        records = [
+            {"frame_index": 0, "region": "killfeed_top_right"},
+            {"frame_index": 0, "region": "center_kill_card"},
+            {"frame_index": 1, "region": "killfeed_top_right"},
+        ]
+        self.assertEqual(
+            warzone_hud_scan.completed_tasks(records),
+            {
+                (0, "killfeed_top_right"),
+                (0, "center_kill_card"),
+                (1, "killfeed_top_right"),
+            },
+        )
+
+    def test_load_existing_records_ignores_incomplete_trailing_line(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "ocr.jsonl"
+            valid = {"frame_index": 7, "region": "center_kill_card", "text": "18TH KILL"}
+            path.write_text(json.dumps(valid) + "\n" + '{"frame_index":', encoding="utf-8")
+            self.assertEqual(warzone_hud_scan.load_existing_records(path), [valid])
 
 
 if __name__ == "__main__":
