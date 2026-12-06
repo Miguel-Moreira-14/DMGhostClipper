@@ -15,7 +15,7 @@ This experiment is intentionally independent from the DMGhost Clipper applicatio
 3. Create the manifest with the absolute VOD path and six clip paths.
 4. Freeze the 12 windows, inspect `output/selection.json`, and extract frames.
 5. Run local inference against Qwen and, when available, Gemma.
-6. Generate the blind-review HTML and summary.
+6. Generate the blind-review HTML, review it, and then generate the Markdown/JSON summary. After exporting the review file from the browser, copy it to `output/review-results.json` before running `report`.
 
 The Qwen setup creates a standalone venv and downloads only `qwen3-vl:4b-instruct` through the already installed local Ollama. It does not update Ollama, drivers, or global Python packages.
 
@@ -38,3 +38,5 @@ The VOD path is intentionally not guessed. Use the actual path of the original 1
 If Gemma is unavailable, the script reports that it can only test Qwen and the direct comparison is incomplete. If inference fails, the experiment stops and preserves partial results. The script refuses to overwrite an existing results file.
 
 Copy the downloaded blind review file to `experiments/qwen3vl/output/review-results.json` before generating the review summary with human judgements. No precision/recall is calculated from this sample.
+
+The setup preflights that the existing `gemma3:4b` model is installed and declares vision before downloading Qwen. It stops before the Qwen download if the comparator is missing.
