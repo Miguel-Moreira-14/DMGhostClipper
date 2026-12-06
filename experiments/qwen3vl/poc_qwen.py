@@ -90,8 +90,8 @@ def probe(path: Path) -> dict[str, Any]:
 
 def extract_frame(source: Path, timestamp: float, output: Path, max_side: int = 1280) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
-    p = run_ffmpeg(["-y", "-protocol_whitelist", "file,pipe", "-i", str(source),
-                    "-ss", f"{timestamp:.3f}", "-frames:v", "1",
+    p = run_ffmpeg(["-y", "-protocol_whitelist", "file,pipe", "-ss", f"{timestamp:.3f}",
+                    "-i", str(source), "-frames:v", "1",
                     "-vf", f"scale=w='min({max_side},iw)':h=-2", "-q:v", "3", str(output)], 180)
     if p.returncode or not output.is_file() or output.stat().st_size == 0:
         raise RuntimeError(f"Extração de frame falhou em {timestamp:.3f}s: {p.stderr[-1000:]}")
