@@ -73,6 +73,20 @@ $py = '.\experiments\qwen3vl\.venv\Scripts\python.exe'
 
 The pilot calls both models once on W07 (the first window that previously returned HTTP 400). It writes only `pilot-results.jsonl` and pilot resource samples. It stops after the first inference error. Do not start the full run until both pilot entries have `valid=true` and `done_reason` is not `length`. The full run then writes `results.jsonl` in the same isolated output directory. With the override still set, `review` and `report` use that directory too.
 
+
+### Interpretar os resultados OCR já recolhidos
+
+Depois do scanner terminar, este passo não volta a processar imagens nem chama OCR/IA. Agrupa leituras repetidas do mesmo contador ordinal, cruza cada contador com texto `ELIMINATED/ELIMINATION` num intervalo de ±1,5 s e mantém `Enemy Downed` separado de kills.
+
+```powershell
+$py = '.\experiments\qwen3vl\.venv\Scripts\python.exe'
+& $py .\experiments\qwen3vl\interpret_hud_scan.py --window W07
+Get-Content "$env:DMGHOST_QWEN_OUT\hud-scan\event-report.json" -Raw
+Import-Csv "$env:DMGHOST_QWEN_OUT\hud-scan\event-report.csv" | Format-Table -AutoSize
+```
+
+O relatório usa a informação do manifesto e de `frames.json` para converter os tempos do excerto em segundos no ficheiro de origem. Contadores e texto são candidatos com evidência, não confirmação automática; a revisão visual continua necessária.
+
 ## Commands
 
 From repository root:
