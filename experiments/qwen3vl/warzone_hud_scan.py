@@ -39,6 +39,19 @@ EVENT_HINT = re.compile(
 )
 
 
+def scan_profile(profile: str) -> tuple[dict[str, tuple[float, float, float, float]], str | None, int]:
+    """Return region set, optional source-video crop, and full-frame cadence."""
+    if profile == "standard":
+        return REGIONS, None, FULL_FRAME_EVERY
+    if profile == "vertical_banner":
+        return (
+            {"downed_elimination_banner": REGIONS["downed_elimination_banner"]},
+            "crop=1080:1398:0:522",
+            0,
+        )
+    raise ValueError(f"Perfil de análise desconhecido: {profile}")
+
+
 class WorkerUnavailableError(RuntimeError):
     """The PowerShell OCR worker exited or closed its output pipe."""
 
@@ -155,16 +168,22 @@ def request_with_recovery(
             ) from retry_error
 
 
-def extract_frames(video: Path, folder: Path, fps: int) -> list[Path]:
+def extract_frames(
+    video: Path,
+    folder: Path,
+    fps: int,
+    pre_filter: str | None = None,
+) -> list[Path]:
     import imageio_ffmpeg
 
     frame_folder = folder / "frames"
     frame_folder.mkdir(parents=True, exist_ok=True)
     pattern = frame_folder / "frame-%04d.jpg"
+    filter_prefix = f"{pre_filter}," if pre_filter else ""
     command = [
         imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error",
         "-nostdin", "-y", "-i", str(video),
-        "-vf", f"fps={fps},scale=min(1920\\,iw):-2",
+        "-vf", f"{filter_prefix}fps={fps},scale=min(1920\\,iw):-2",
         "-an", "-q:v", "3", "-start_number", "0", str(pattern),
     ]
     completed = subprocess.run(
@@ -259,7 +278,13 @@ def write_timeline(path: Path, records: list[dict[str, Any]]) -> None:
     path.write_text("\n".join(timeline) + ("\n" if timeline else ""), encoding="utf-8")
 
 
-def scan(video: Path, fps: int = FPS, resume: bool = False) -> Path:
+def scan(
+    video: Path,
+    fps: int = FPS,
+    resume: bool = False,
+    profile: str = "standard",
+) -> Path:
+    profile_regions, pre_filter, full_frame_every = scan_profile(profile)
     video = video.expanduser().resolve(strict=True)
     if not video.is_file():
         raise ValueError(f"Não é ficheiro: {video}")
@@ -284,13 +309,24 @@ def scan(video: Path, fps: int = FPS, resume: bool = False) -> Path:
                 )
             if int(source_state.get("fps", fps)) != fps:
                 raise RuntimeError("A frequência de frames não corresponde à análise existente.")
+            if source_state.get("profile", "standard") != profile:
+                raise RuntimeError("O perfil não corresponde à análise existente.")
+            if source_state.get("video_filter") != pre_filter:
+                raise RuntimeError("O recorte do vídeo não corresponde à análise existente.")
         else:
+            if profile != "standard":
+                raise RuntimeError(
+                    "Não é seguro retomar uma análise antiga sem metadados de perfil. "
+                    "Usa uma pasta de saída nova para o perfil vertical."
+                )
             # Compatibilidade com a análise parcial criada pela versão anterior,
             # que ainda não guardava source.json. O utilizador deve indicar o mesmo vídeo.
             source_state = {
                 "source_video": str(video),
                 "source_sha256": source_hash,
                 "fps": fps,
+                "profile": profile,
+                "video_filter": pre_filter,
                 "resume_origin": "legacy_partial_run; existing frames assumed to belong to the supplied video",
             }
             save_json(source_state_path, source_state)
@@ -313,10 +349,12 @@ def scan(video: Path, fps: int = FPS, resume: bool = False) -> Path:
             "source_video": str(video),
             "source_sha256": source_hash,
             "fps": fps,
+            "profile": profile,
+            "video_filter": pre_filter,
             "extraction_complete": False,
         }
         save_json(source_state_path, source_state)
-        frames = extract_frames(video, folder, fps)
+        frames = extract_frames(video, folder, fps, pre_filter=pre_filter)
         source_state["extraction_complete"] = True
         source_state["frame_count"] = len(frames)
         save_json(source_state_path, source_state)
@@ -325,9 +363,12 @@ def scan(video: Path, fps: int = FPS, resume: bool = False) -> Path:
     jsonl = folder / "ocr.jsonl"
     records = load_existing_records(jsonl)
     completed = completed_tasks(records)
-    total_tasks = len(frames) * len(REGIONS) + sum(
-        1 for index in range(len(frames)) if index % FULL_FRAME_EVERY == 0
+    full_frame_tasks = (
+        sum(1 for index in range(len(frames)) if index % full_frame_every == 0)
+        if full_frame_every
+        else 0
     )
+    total_tasks = len(frames) * len(profile_regions) + full_frame_tasks
     print(
         f"Idioma OCR: {language}; leituras já guardadas: {len(completed)}/{total_tasks}.",
         flush=True,
@@ -344,9 +385,8 @@ def scan(video: Path, fps: int = FPS, resume: bool = False) -> Path:
             for index, frame in enumerate(frames):
                 last_frame = index
                 timestamp = index / fps
-                frame_key = (index, "full_frame")
-                tasks = list(REGIONS)
-                if index % FULL_FRAME_EVERY == 0:
+                tasks = list(profile_regions)
+                if full_frame_every and index % full_frame_every == 0:
                     tasks.append("full_frame")
 
                 for region in tasks:
@@ -434,6 +474,8 @@ def scan(video: Path, fps: int = FPS, resume: bool = False) -> Path:
     summary = {
         "source_video": str(video),
         "source_sha256": source_hash,
+        "profile": profile,
+        "video_filter": pre_filter,
         "duration_sampled_seconds": round(len(frames) / fps, 3),
         "fps": fps,
         "frame_count": len(frames),
@@ -442,7 +484,7 @@ def scan(video: Path, fps: int = FPS, resume: bool = False) -> Path:
         "elapsed_seconds_this_run": round(time.perf_counter() - started, 3),
         "region_calls": {
             region: sum(item["region"] == region for item in records)
-            for region in [*REGIONS, "full_frame"]
+            for region in [*profile_regions, *(["full_frame"] if full_frame_every else [])]
         },
         "event_hint_records": sum(bool(item.get("event_hint")) for item in records),
         "timeline_entries": sum(
@@ -484,12 +526,23 @@ def main() -> int:
     )
     parser.add_argument("--fps", type=int, default=FPS)
     parser.add_argument(
+        "--profile",
+        choices=("standard", "vertical_banner"),
+        default="standard",
+        help="standard: todas as regiões; vertical_banner: recorta webcam e lê apenas o aviso de eliminações.",
+    )
+    parser.add_argument(
         "--resume",
         action="store_true",
         help="Retoma a análise existente sem voltar a extrair ou substituir frames.",
     )
     args = parser.parse_args()
-    folder = scan(Path(args.video), args.fps, resume=args.resume)
+    folder = scan(
+        Path(args.video),
+        args.fps,
+        resume=args.resume,
+        profile=args.profile,
+    )
     return 0 if folder.is_dir() else 1
 
 
