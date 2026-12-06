@@ -21,10 +21,15 @@ WORKER = EXP / "windows_ocr_worker.ps1"
 FPS = 4
 OCR_TIMEOUT_SECONDS = 45
 
-# Modern Warzone HUD regions. The feed is sampled at 4 Hz and enlarged 2x.
+# HUD regions for the portrait gameplay layout visible in the reviewed clip.
+# Keep the original regions so --resume can retain their OCR records; the two
+# lower/right regions are additive and will be scanned on resume without
+# repeating already-completed frame/region pairs.
 REGIONS = {
-    "killfeed_top_right": (0.55, 0.02, 1.00, 0.43),
-    "center_kill_card": (0.20, 0.22, 0.80, 0.92),
+    "killfeed_top_right": (0.55, 0.02, 1.00, 0.43),  # legacy upper-right context
+    "center_kill_card": (0.20, 0.22, 0.80, 0.92),    # legacy broad central HUD
+    "kill_confirmation_bottom_center": (0.15, 0.88, 0.85, 0.995),
+    "score_notifications_right": (0.72, 0.59, 0.995, 0.72),
 }
 FULL_FRAME_EVERY = 4
 EVENT_HINT = re.compile(
