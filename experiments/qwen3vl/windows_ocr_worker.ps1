@@ -37,9 +37,11 @@ while ($line = [Console]::ReadLine()) {
     try {
         $request = $line | ConvertFrom-Json
         if ($request.probe) {
+            $engineLanguage = $null
+            if ($null -ne $engine) { $engineLanguage = $engine.RecognizerLanguage.LanguageTag }
             $result = @{
                 available = ($null -ne $engine)
-                language = if ($null -ne $engine) { $engine.RecognizerLanguage.LanguageTag } else { $null }
+                language = $engineLanguage
                 requested_language = $LanguageTag
                 available_languages = @([Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | ForEach-Object { $_.LanguageTag })
                 fallback = $fallback
