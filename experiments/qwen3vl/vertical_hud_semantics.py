@@ -9,7 +9,10 @@ from typing import Any
 
 PATTERNS = {
     "enemy_downed": re.compile(r"\bENEMY\s+DOWNED\b", re.IGNORECASE),
-    "elimination": re.compile(r"\bELIMINATION\b", re.IGNORECASE),
+    "elimination": re.compile(r"\bELIMINAT(?:ION|ED)\b", re.IGNORECASE),
+    "double_kill": re.compile(r"\bDOUBLE\s+KILL\b", re.IGNORECASE),
+    "triple_kill": re.compile(r"\bTRIPLE\s+KILL\b", re.IGNORECASE),
+    "squad_wipe": re.compile(r"\b(?:SQUAD|TEAM)\s+(?:WIPE|WIPED)\b", re.IGNORECASE),
     "armor_break": re.compile(r"\bARMOR\s+BREAK\b", re.IGNORECASE),
     "looted": re.compile(r"\bLOOTED\b", re.IGNORECASE),
 }
@@ -47,7 +50,13 @@ def classify_frame(result: dict[str, Any]) -> dict[str, Any]:
         for name, pattern in PATTERNS.items()
     }
 
-    if signals["enemy_downed"] and signals["elimination"]:
+    if signals["squad_wipe"]:
+        classification = "squad_wipe_notification_only"
+    elif signals["triple_kill"]:
+        classification = "triple_kill_notification_only"
+    elif signals["double_kill"]:
+        classification = "double_kill_notification_only"
+    elif signals["enemy_downed"] and signals["elimination"]:
         classification = "downed_and_elimination_notifications"
     elif signals["enemy_downed"]:
         classification = "downed_notification_only"
@@ -106,7 +115,25 @@ def classify_group(
         for name in PATTERNS
     }
 
-    if signals["enemy_downed"] and signals["elimination"]:
+    if signals["squad_wipe"]:
+        classification = "squad_wipe_notification_only"
+        interpretation = (
+            "Foi reconhecido texto explícito SQUAD/TEAM WIPE no HUD. "
+            "Isto é uma notificação textual; não é inferido a partir da proximidade de kills."
+        )
+    elif signals["triple_kill"]:
+        classification = "triple_kill_notification_only"
+        interpretation = (
+            "Foi reconhecido texto explícito TRIPLE KILL no HUD. "
+            "A categoria deriva do texto, não de uma contagem temporal de eventos."
+        )
+    elif signals["double_kill"]:
+        classification = "double_kill_notification_only"
+        interpretation = (
+            "Foi reconhecido texto explícito DOUBLE KILL no HUD. "
+            "A categoria deriva do texto, não de uma contagem temporal de eventos."
+        )
+    elif signals["enemy_downed"] and signals["elimination"]:
         classification = "downed_and_elimination_notifications"
         interpretation = (
             "Foram reconhecidos avisos de derrube e eliminação no mesmo grupo "
