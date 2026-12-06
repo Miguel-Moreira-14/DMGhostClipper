@@ -124,31 +124,51 @@ def light_activity(source: Path, duration: float) -> list[tuple[float, float]]:
     return scores
 
 def choose_vod_centers(source: Path, duration: float) -> list[dict[str, Any]]:
+    # Keep windows meaningfully separated. The 12-second clips then cannot
+    # become near-duplicates from the same short engagement.
+    min_gap = 60.0
     uniform = [duration * 0.18, duration * 0.48, duration * 0.78]
     activity = light_activity(source, duration)
     selected = list(uniform)
-    ranked = sorted(activity, key=lambda item: item[1], reverse=True)
+
+    def is_separated(center: float, existing: list[float]) -> bool:
+        return all(abs(center - other) >= min_gap for other in existing)
+
+    ranked = sorted(activity, key=lambda item: (-item[1], item[0]))
     activity_picks: list[float] = []
     for center, _score in ranked:
-        if all(abs(center - other) >= 18 for other in selected + activity_picks):
+        if is_separated(center, selected + activity_picks):
             activity_picks.append(center)
             if len(activity_picks) == 2:
                 break
+
     if len(activity_picks) < 2:
-        for fraction in (0.32, 0.62, 0.9):
+        # Deterministic broad fallbacks; never accept a window that violates
+        # the same separation rule used for activity-selected windows.
+        for fraction in (0.08, 0.32, 0.62, 0.92, 0.90, 0.25, 0.55, 0.85):
             center = duration * fraction
-            if all(abs(center - other) >= 18 for other in selected + activity_picks):
+            if is_separated(center, selected + activity_picks):
                 activity_picks.append(center)
             if len(activity_picks) == 2:
                 break
+    if len(activity_picks) < 2:
+        raise RuntimeError("Não foi possível selecionar duas janelas de atividade com separação mínima de 60 segundos.")
+
     median_score = sorted(score for _, score in activity)[len(activity)//2] if activity else 0.0
     ambiguity_pool = [(center, score) for center, score in activity
-                      if all(abs(center - other) >= 18 for other in selected + activity_picks)]
+                      if is_separated(center, selected + activity_picks)]
     if ambiguity_pool:
-        ambiguous = min(ambiguity_pool, key=lambda item: abs(item[1] - median_score))[0]
+        ambiguous = min(ambiguity_pool, key=lambda item: (abs(item[1] - median_score), item[0]))[0]
     else:
-        fallback = [duration * f for f in (0.08, 0.33, 0.63, 0.9)]
-        ambiguous = next((t for t in fallback if all(abs(t-o) >= 18 for o in selected + activity_picks)), duration * 0.92)
+        fallback = [duration * f for f in (0.04, 0.26, 0.40, 0.58, 0.88, 0.96)]
+        choices = [center for center in fallback if is_separated(center, selected + activity_picks)]
+        if not choices:
+            raise RuntimeError("Não foi possível selecionar uma janela exploratória independente com separação mínima de 60 segundos.")
+        ambiguous = choices[0]
+
+    centers = selected + activity_picks + [ambiguous]
+    if any(abs(a - b) < min_gap for index, a in enumerate(centers) for b in centers[index + 1:]):
+        raise RuntimeError("A seleção automática contém janelas demasiado próximas.")
     return ([{"center": round(t, 3), "reason": f"uniform_{i+1}"} for i, t in enumerate(uniform)] +
             [{"center": round(t, 3), "reason": "visual_activity"} for t in activity_picks] +
             [{"center": round(ambiguous, 3), "reason": "median_activity_ambiguity_proxy"}])
