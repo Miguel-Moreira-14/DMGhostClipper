@@ -45,6 +45,15 @@ class WarzoneHudScanTests(unittest.TestCase):
             (1382, 637, 1910, 778),
         )
 
+    def test_vertical_downed_banner_roi_covers_right_side_notification(self):
+        self.assertEqual(
+            warzone_hud_scan.crop_box(
+                1080, 1398,
+                warzone_hud_scan.REGIONS["downed_elimination_banner"],
+            ),
+            (626, 573, 1037, 783),
+        )
+
     def test_event_hint_recognizes_new_warzone_kill_card(self):
         self.assertTrue(warzone_hud_scan.EVENT_HINT.search("EnemyName 4TH KILL"))
         self.assertTrue(warzone_hud_scan.EVENT_HINT.search("ENEMY DOWNED EnemyName"))
