@@ -154,3 +154,16 @@ $py = '.\experiments\qwen3vl\.venv\Scripts\python.exe'
 if ($LASTEXITCODE -ne 0) { throw 'Falha ao interpretar OCR existente.' }
 Get-Content "$env:DMGHOST_QWEN_OUT\hud-scan\event-report.json" -Raw
 ~~~
+
+
+## Confirmação local por contador (evitar reutilizar um toast persistente)
+
+A evidência ELIMINATED/ELIMINATION que reforça um contador é agora limitada à mesma observação OCR ou a uma observação separada por até 0,30 s. Uma placa persistente de ELIMINATED que continua visível vários segundos já não pode reforçar dois contadores diferentes por estar simplesmente dentro de uma janela larga.
+
+Para valores de pontos com uma leitura OCR discrepante (por exemplo, uma leitura +10 entre várias +100), o grupo conserva:
+- signal_value: valor dominante por maioria;
+- observed_values: todos os valores distintos observados;
+- value_read_counts: frequência de cada leitura;
+- value_ambiguous: verdadeiro quando há empate.
+
+A associação temporal entre downed e kill continua explicitamente contextual. Não demonstra que o operador eliminado é o mesmo que foi derrubado.
