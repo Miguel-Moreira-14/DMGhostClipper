@@ -125,6 +125,8 @@ def require_local_vision_model(model: str) -> dict[str, Any]:
 
 
 def build_review_tasks(candidate_data: dict[str, Any]) -> list[dict[str, Any]]:
+    if candidate_data.get("region") != "downed_elimination_banner":
+        raise ValueError("O ficheiro de candidatos não corresponde à região vertical esperada.")
     groups = candidate_data.get("groups")
     if not isinstance(groups, list):
         raise ValueError("vertical-candidates.json não contém uma lista de grupos.")
@@ -337,15 +339,45 @@ def run_review(
 
     candidate_data = json.loads(candidates_path.read_text(encoding="utf-8"))
     tasks = build_review_tasks(candidate_data)
-    if not tasks:
-        raise RuntimeError("O filtro visual não selecionou imagens para revisão.")
 
     if output_path.exists() and not resume:
         raise FileExistsError(
             f"{output_path} já existe. Usa --resume para continuar sem perder resultados."
         )
     existing = load_existing(output_path) if resume else []
+    if not tasks:
+        if existing:
+            raise RuntimeError("Existem resultados Qwen antigos, mas a seleção atual não contém imagens.")
+        atomic_write_json(output_path, [])
+        summary = {
+            "scan_dir": str(scan_dir),
+            "model": None,
+            "candidate_groups": len(candidate_data.get("groups", [])),
+            "selected_images": 0,
+            "reviewed_images": 0,
+            "valid_json_images": 0,
+            "invalid_json_images": 0,
+            "new_inferences_this_run": 0,
+            "elapsed_seconds_this_run": 0.0,
+            "source_offset_seconds": source_offset_seconds,
+            "ollama_endpoint": OLLAMA,
+            "network_policy": "loopback_only; trust_env=false; no cloud fallback; no model downloads",
+            "output": str(output_path),
+            "note": "Nenhum candidato visual foi selecionado; não foi chamada inferência.",
+        }
+        atomic_write_json(scan_dir / "qwen-candidate-review-summary.json", summary)
+        return summary
+
     model_info = require_local_vision_model(model)
+    if existing:
+        for item in existing:
+            if item.get("model") != model_info["name"]:
+                raise RuntimeError("Não vou misturar resultados de modelos diferentes num resume.")
+            if item.get("model_digest") != model_info.get("digest"):
+                raise RuntimeError("O digest do modelo mudou; inicia uma revisão numa pasta nova.")
+            offset = float(item.get("source_video_time_seconds", 0)) - float(item.get("relative_time_seconds", 0))
+            if abs(offset - source_offset_seconds) > 0.001:
+                raise RuntimeError("O offset temporal mudou; não vou misturar timestamps.")
 
     completed_hashes = {
         (int(item["frame"]), str(item["image_sha256"]))
@@ -427,12 +459,24 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Revisão literal, local e retomável dos candidatos HUD verticais com Qwen3-VL."
     )
-    parser.add_argument("--scan-dir", required=True, type=Path)
+    parser.add_argument("--scan-dir", type=Path)
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--timeout", type=float, default=240)
     parser.add_argument("--source-offset-seconds", type=float, default=0.0)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument(
+        "--check-model",
+        action="store_true",
+        help="Confirma que o Qwen3-VL já está instalado localmente, sem iniciar inferências.",
+    )
     args = parser.parse_args()
+
+    if args.check_model:
+        info = require_local_vision_model(args.model)
+        print(json.dumps(info, ensure_ascii=False, indent=2))
+        return 0
+    if args.scan_dir is None:
+        parser.error("--scan-dir é obrigatório, exceto com --check-model.")
 
     summary = run_review(
         args.scan_dir,
