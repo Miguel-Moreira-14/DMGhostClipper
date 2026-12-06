@@ -28,3 +28,7 @@ Para o excerto já criado em W07, existe um caminho alternativo independente do 
 
 A frequência e ampliação foram escolhidas como hipótese de engenharia com base no changelog público do WZ Defender: https://wzcontrol.app/en/defender/changelog.html (entrada v0.12.90, 8 de novembro de 2026, que descreve killfeed a 4 Hz e ampliação 2× para texto de cerca de 9 px). Isto não demonstra equivalência nem precisão do scanner experimental.
 
+
+## Interpretação determinística dos contadores
+
+O `interpret_hud_scan.py` agrupa leituras repetidas de contadores como `17TH KILL`, associa texto `ELIMINATED/ELIMINATION` lido num intervalo de ±1,5 s e mantém `ENEMY DOWNED` como sinal separado que nunca é contado como kill. O relatório escreve JSON e CSV e calcula o offset dentro do ficheiro de origem com base no manifesto e em `frames.json`. Os resultados são candidatos apoiados por OCR, não confirmação automática.
