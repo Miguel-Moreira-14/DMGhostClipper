@@ -86,7 +86,9 @@ try {
     )
     if ($Resume) { $ScanArgs += '--resume' }
     & $Py @ScanArgs
-    if ($LASTEXITCODE -ne 0) { throw 'A varredura OCR falhou ou foi interrompida. Para continuar, volta a executar com -Resume.' }
+    if ($LASTEXITCODE -ne 0) {
+        throw 'A varredura falhou. Se source.json indicar extraction_complete=true, retoma com -Resume. Se a extração FFmpeg ficou incompleta, usa um OutputDirectory novo para preservar a pasta parcial.'
+    }
 
     $Scan = Join-Path $OutputDirectory 'hud-scan'
 
