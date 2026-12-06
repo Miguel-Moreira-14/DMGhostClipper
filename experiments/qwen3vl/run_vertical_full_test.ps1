@@ -120,17 +120,19 @@ try {
         Write-Host "O relatório semântico já existe e não será substituído: $SemanticReport"
     }
 
-    Write-Host ''
-    Write-Host '===== RESUMO DO TESTE INTEGRAL =====' -ForegroundColor Green
-    Get-Content (Join-Path $Scan 'summary.json') -Raw
-    Get-Content (Join-Path $Scan 'qwen-candidate-review-summary.json') -Raw
-    $Semantic = Get-Content $SemanticReport -Raw | ConvertFrom-Json
+    Write-Host ""
+    Write-Host "===== RESUMO DO TESTE INTEGRAL =====" -ForegroundColor Green
+    $ScanSummaryPath = Join-Path -Path $Scan -ChildPath "summary.json"
+    $QwenSummaryPath = Join-Path -Path $Scan -ChildPath "qwen-candidate-review-summary.json"
+    Get-Content -LiteralPath $ScanSummaryPath -Raw
+    Get-Content -LiteralPath $QwenSummaryPath -Raw
+    $Semantic = Get-Content -LiteralPath $SemanticReport -Raw | ConvertFrom-Json
     $Semantic | Select-Object source_offset_seconds, frames_reviewed, candidate_groups, group_classification_counts | Format-List
     $Semantic.groups |
         Select-Object group_id, first_seen_source_seconds, last_seen_source_seconds, classification, reviewed_frame_count |
         Format-Table -AutoSize
 
-    Write-Host ''
+    Write-Host ""
     Write-Host "Resultados guardados em: $Scan" -ForegroundColor Green
 }
 finally {
