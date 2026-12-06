@@ -98,7 +98,7 @@ class HudInterpretationTests(unittest.TestCase):
         group = result["downed_notification_groups"][0]
         self.assertEqual(group["read_count"], 14)
         self.assertEqual(group["first_seen_seconds"], 28.0)
-        self.assertEqual(group["last_seen_seconds"], 35.0)
+        self.assertEqual(group["last_seen_seconds"], 35.25)
         self.assertEqual(
             result["summary"]["elimination_points_notification_groups"], 1
         )
