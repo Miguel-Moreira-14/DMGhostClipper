@@ -74,6 +74,28 @@ $py = '.\experiments\qwen3vl\.venv\Scripts\python.exe'
 The pilot calls both models once on W07 (the first window that previously returned HTTP 400). It writes only `pilot-results.jsonl` and pilot resource samples. It stops after the first inference error. Do not start the full run until both pilot entries have `valid=true` and `done_reason` is not `length`. The full run then writes `results.jsonl` in the same isolated output directory. With the override still set, `review` and `report` use that directory too.
 
 
+## Analisar um clip inteiro (não só os 12 segundos de W07)
+
+Depois de validar o W07, analisar o ficheiro original completo permite encontrar outras eliminações e verificar o contexto antes/depois das duas já confirmadas. O scanner aceita `--video`; usa uma pasta de saída nova para não substituir o relatório W07.
+
+```powershell
+$Project = 'E:\Projectos\DMGhostClipper-QwenPoC'
+Set-Location $Project
+$py = '.\experiments\qwen3vl\.venv\Scripts\python.exe'
+$env:DMGHOST_QWEN_OUT = Join-Path $Project 'experiments\qwen3vl\output-clip1-full'
+if (Test-Path $env:DMGHOST_QWEN_OUT) {
+    throw 'A pasta output-clip1-full já existe; não será sobrescrita.'
+}
+New-Item -ItemType Directory -Path $env:DMGHOST_QWEN_OUT | Out-Null
+& $py .\experiments\qwen3vl\warzone_hud_scan.py --video 'D:\OBS\2026-10-10 22-00-39.mkv'
+if ($LASTEXITCODE -ne 0) { throw 'Falha ao analisar o clip integral.' }
+& $py .\experiments\qwen3vl\interpret_hud_scan.py --window CLIP1_FULL
+if ($LASTEXITCODE -ne 0) { throw 'Falha ao interpretar o clip integral.' }
+Get-Content "$env:DMGHOST_QWEN_OUT\hud-scan\event-report.json" -Raw
+```
+
+O relatório do scan integral usa segundos desde o início do ficheiro original (offset zero). Este é o próximo ensaio de expansão recomendado porque mantém o mesmo HUD e o mesmo motor OCR já validados em W07.
+
 ### Interpretar os resultados OCR já recolhidos
 
 Depois do scanner terminar, este passo não volta a processar imagens nem chama OCR/IA. Agrupa leituras repetidas do mesmo contador ordinal, cruza cada contador com texto `ELIMINATED/ELIMINATION` num intervalo de ±1,5 s e mantém `Enemy Downed` separado de kills.
