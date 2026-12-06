@@ -61,6 +61,23 @@ class HudInterpretationTests(unittest.TestCase):
         result = interpret_hud_scan.interpret_records(rows)
         self.assertEqual(result["candidate_kills"], [])
 
+    def test_standalone_full_clip_uses_zero_offset(self):
+        import json
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            scan_dir = root / "hud-scan"
+            scan_dir.mkdir()
+            (scan_dir / "summary.json").write_text(json.dumps({
+                "source_video": r"D:\\OBS\\full-clip.mkv"
+            }), encoding="utf-8")
+            with patch.object(interpret_hud_scan, "OUT", root):
+                source = interpret_hud_scan.source_clip_offset("CLIP1_FULL")
+        self.assertEqual(source["source_clip_offset_seconds"], 0.0)
+        self.assertEqual(source["source_filename"], "full-clip.mkv")
+
     def test_counter_only_is_not_marked_strong(self):
         rows = [self.make_row(9.0, "center_kill_card", "17TH KILL")]
         result = interpret_hud_scan.interpret_records(rows)
