@@ -7,7 +7,7 @@ A experiência vive em `experiments/qwen3vl`. Não importa a aplicação, não a
 Qwen: `qwen3-vl:4b-instruct`. Comparador: `gemma3:4b`, apenas se instalado e com capability `vision`. O digest completo observado é guardado no relatório.
 
 ## Amostragem
-VOD: seis janelas — três uniformes, duas escolhidas por diferença visual simples e uma janela-proxy cujo sinal está próximo da atividade mediana. Esta última não é uma referência histórica real: não consulta timestamps/rótulos antigos, pelo que a limitação fica explícita. Os sinais visuais são apenas heurísticas de amostragem, não detetores de acontecimentos. Clips: uma janela por ficheiro. Seed fixa. Cada janela contém sete frames cronológicos ao longo de aproximadamente 12 segundos.
+VOD: seis janelas — três uniformes, duas escolhidas por diferença visual simples e uma janela-proxy cujo sinal está próximo da atividade mediana. Esta última não é uma referência histórica real: não consulta timestamps/rótulos antigos, pelo que a limitação fica explícita. Os sinais visuais são apenas heurísticas de amostragem, não detetores de acontecimentos. Todas as seis janelas do VOD têm uma separação mínima de 60 segundos entre centros; isto reduz redundância local, mas não garante por si só que sejam combates diferentes. Clips: uma janela por ficheiro. Seed fixa. Cada janela contém sete frames cronológicos ao longo de aproximadamente 12 segundos.
 
 A extração também cria um excerto H.264/AAC local de aproximadamente 12 segundos por janela para revisão humana. As imagens, excertos e respostas ficam na pasta de saída da experiência e não são enviados para a rede.
 
