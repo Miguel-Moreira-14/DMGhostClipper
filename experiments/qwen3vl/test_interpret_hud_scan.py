@@ -1,0 +1,60 @@
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import interpret_hud_scan
+
+
+class HudInterpretationTests(unittest.TestCase):
+    def make_row(self, timestamp, region, text):
+        return {
+            "time_seconds": timestamp,
+            "region": region,
+            "text": text,
+            "crop_file": f"{int(timestamp * 4):04d}-{region}.png",
+        }
+
+    def test_two_kill_counters_are_two_candidates_and_repeats_are_grouped(self):
+        rows = [
+            self.make_row(9.0, "center_kill_card", "17TH KILL"),
+            self.make_row(9.75, "center_kill_card", "17TH KILL"),
+            self.make_row(10.0, "center_kill_card", "17TH KILL"),
+            self.make_row(10.25, "center_kill_card", "17TH KILL"),
+            self.make_row(11.75, "center_kill_card", "18TH KILL"),
+            self.make_row(9.0, "full_frame", "ELIMINATED: PlayerA"),
+            self.make_row(11.0, "full_frame", "+100 Elimination"),
+        ]
+        result = interpret_hud_scan.interpret_records(rows)
+        self.assertEqual(result["distinct_kill_counters"], [17, 18])
+        self.assertEqual(result["summary"]["candidate_kills"], 2)
+        self.assertEqual(result["summary"]["strong_candidates"], 2)
+        self.assertEqual([e["counter_read_count"] for e in result["candidate_kills"]], [4, 1])
+        self.assertEqual(result["candidate_kills"][1]["counter_progression"]["increment"], 1)
+
+    def test_downed_signals_are_never_counted_as_kills(self):
+        rows = [
+            self.make_row(4.0, "full_frame", "+150 Enemy Downed"),
+            self.make_row(6.0, "full_frame", "+150 Enemy Downed"),
+        ]
+        result = interpret_hud_scan.interpret_records(rows)
+        self.assertEqual(result["summary"]["candidate_kills"], 0)
+        self.assertEqual(result["summary"]["downed_signals_not_counted"], 2)
+
+    def test_wrong_ordinal_suffix_is_rejected(self):
+        rows = [
+            self.make_row(9.0, "center_kill_card", "17ST KILL"),
+            self.make_row(9.0, "full_frame", "ELIMINATED"),
+        ]
+        result = interpret_hud_scan.interpret_records(rows)
+        self.assertEqual(result["candidate_kills"], [])
+
+    def test_counter_only_is_not_marked_strong(self):
+        rows = [self.make_row(9.0, "center_kill_card", "17TH KILL")]
+        result = interpret_hud_scan.interpret_records(rows)
+        self.assertEqual(result["candidate_kills"][0]["status"], "counter_only_review_required")
+
+
+if __name__ == "__main__":
+    unittest.main()
