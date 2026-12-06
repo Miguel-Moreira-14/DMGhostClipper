@@ -9,7 +9,15 @@ $ollama = 'http://127.0.0.1:11434'
 if (-not (Test-Path $exp)) { throw "Pasta da PoC não existe: $exp" }
 $driveLetter = (Split-Path -Qualifier $root).TrimEnd(':')
 $drive = Get-PSDrive -Name $driveLetter -ErrorAction Stop
-if ($drive.Free -lt 10GB) { throw 'São necessários pelo menos 10 GB livres na unidade do projeto.' }
+if ($drive.Free -lt 2GB) { throw 'São necessários pelo menos 2 GB livres na unidade do projeto.' }
+
+$modelRoot = $env:OLLAMA_MODELS
+if (-not $modelRoot) { $modelRoot = Join-Path $env:USERPROFILE '.ollama\models' }
+$modelQualifier = Split-Path -Qualifier $modelRoot
+if (-not $modelQualifier) { throw 'Não foi possível determinar a unidade de armazenamento do Ollama.' }
+$modelDriveLetter = $modelQualifier.TrimEnd(':')
+$modelDrive = Get-PSDrive -Name $modelDriveLetter -ErrorAction Stop
+if ($modelDrive.Free -lt 10GB) { throw ('São necessários pelo menos 10 GB livres na unidade do armazenamento Ollama (' + $modelDriveLetter + ':).') }
 
 if (-not (Get-Command py -ErrorAction SilentlyContinue)) { throw 'Python Launcher (py) não encontrado.' }
 
