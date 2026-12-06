@@ -41,7 +41,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Falha ao instalar dependências exclusivamente
 
 & $python -m py_compile (Join-Path $exp 'poc_qwen.py')
 if ($LASTEXITCODE -ne 0) { throw 'Erro de sintaxe no executor da PoC.' }
-& $python -m unittest discover -s $exp -p 'test_poc_qwen.py' -v
+& $python -m unittest discover -s $exp -p 'test_*.py' -v
 if ($LASTEXITCODE -ne 0) { throw 'Os testes isolados da PoC falharam; o modelo não será descarregado.' }
 
 $tags = Invoke-RestMethod -Uri "$ollama/api/tags" -TimeoutSec 10
