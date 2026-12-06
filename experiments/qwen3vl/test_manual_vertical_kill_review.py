@@ -65,6 +65,21 @@ class ManualVerticalKillReviewTests(unittest.TestCase):
         item = build_review_windows(report, before_seconds=2.5)[0]
         self.assertEqual(item["video_start_seconds"], 0.0)
 
+
+    def test_html_asks_for_visual_notification_review_not_kill_counter(self):
+        report = {
+            "frame_classifications": [
+                classified_frame(10.0, "ENEMY KILLED", True, "enemy_killed_notification_only"),
+            ]
+        }
+        windows = build_review_windows(report)
+        page = build_html(windows, "../input/video.mp4", "report.json", "video.mp4")
+        self.assertIn("ENEMY KILLED visível no vídeo", page)
+        self.assertIn("A leitura está incorreta", page)
+        self.assertNotIn("Contador antes", page)
+        self.assertNotIn("Contador depois", page)
+        self.assertIn("não é pedido qualquer valor de contador", page)
+
     def test_html_escapes_report_data_before_embedding(self):
         report = {
             "frame_classifications": [
