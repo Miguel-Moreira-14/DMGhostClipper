@@ -33,6 +33,17 @@ class HudInterpretationTests(unittest.TestCase):
         self.assertEqual([e["counter_read_count"] for e in result["candidate_kills"]], [4, 1])
         self.assertEqual(result["candidate_kills"][1]["counter_progression"]["increment"], 1)
 
+    def test_same_persistent_counter_is_one_event_even_over_long_gap(self):
+        rows = [
+            self.make_row(1.0, "center_kill_card", "17TH KILL"),
+            self.make_row(4.0, "center_kill_card", "17TH KILL"),
+            self.make_row(8.0, "center_kill_card", "17TH KILL"),
+            self.make_row(1.0, "full_frame", "ELIMINATED"),
+        ]
+        result = interpret_hud_scan.interpret_records(rows)
+        self.assertEqual(result["summary"]["candidate_kills"], 1)
+        self.assertEqual(result["candidate_kills"][0]["counter_read_count"], 3)
+
     def test_downed_signals_are_never_counted_as_kills(self):
         rows = [
             self.make_row(4.0, "full_frame", "+150 Enemy Downed"),
