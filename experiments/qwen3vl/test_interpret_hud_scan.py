@@ -14,6 +14,7 @@ class HudInterpretationTests(unittest.TestCase):
             "region": region,
             "text": text,
             "crop_file": f"{int(timestamp * 4):04d}-{region}.png",
+            "frame_index": int(timestamp * 4),
         }
 
     def test_two_kill_counters_are_two_candidates_and_repeats_are_grouped(self):
@@ -72,6 +73,76 @@ class HudInterpretationTests(unittest.TestCase):
         result = interpret_hud_scan.interpret_records(rows)
         self.assertEqual(result["summary"]["candidate_kills"], 0)
         self.assertEqual(result["summary"]["downed_signals_not_counted"], 2)
+
+    def test_persistent_downed_reads_across_regions_become_one_notification(self):
+        rows = [
+            self.make_row(28.0, "full_frame", "+150 Enemy Downed"),
+            self.make_row(29.0, "full_frame", "+150 Enemy Downed"),
+            self.make_row(30.0, "full_frame", "+150 Enemy Downed"),
+            self.make_row(31.0, "full_frame", "+150 Enemy Downed"),
+            self.make_row(32.0, "full_frame", "+150 Enemy Downed"),
+            self.make_row(32.25, "score_notifications_right", "+100 Elimination\n+150 Enemy Downed"),
+            self.make_row(33.5, "score_notifications_right", "+100 Elimination\n+150 Enemy Downed"),
+            self.make_row(34.75, "score_notifications_right", "+100 Elimination\n+150 Enemy Downed"),
+            self.make_row(35.0, "full_frame", "+100 Elimination\n+150 Enemy Downed"),
+        ]
+        result = interpret_hud_scan.interpret_records(rows, window_id="CLIP1_FULL")
+        self.assertEqual(result["summary"]["downed_signal_reads"], 9)
+        self.assertEqual(result["summary"]["downed_notification_groups"], 1)
+        self.assertEqual(result["summary"]["downed_signals_not_counted"], 1)
+        group = result["downed_notification_groups"][0]
+        self.assertEqual(group["read_count"], 9)
+        self.assertEqual(group["first_seen_seconds"], 28.0)
+        self.assertEqual(group["last_seen_seconds"], 35.0)
+
+    def test_elimination_points_and_enemy_downed_are_separate_signal_types(self):
+        rows = [
+            self.make_row(
+                32.25,
+                "score_notifications_right",
+                "+100 Elimination\n+150 Enemy Downed",
+            ),
+            self.make_row(
+                32.5,
+                "full_frame",
+                "+100 Elimination\n+150 Enemy Downed",
+            ),
+        ]
+        result = interpret_hud_scan.interpret_records(rows, window_id="CLIP1_FULL")
+        self.assertEqual(result["summary"]["downed_notification_groups"], 1)
+        self.assertEqual(result["summary"]["elimination_points_notification_groups"], 1)
+        downed = result["downed_notification_groups"][0]
+        points = result["elimination_points_notification_groups"][0]
+        self.assertEqual(downed["signal_type"], "enemy_downed")
+        self.assertEqual(points["signal_type"], "elimination_points")
+        self.assertEqual(points["signal_value"], "100")
+        self.assertEqual(downed["group_id"], "DOWNED-001")
+        self.assertEqual(points["group_id"], "ELIM-PTS-001")
+
+    def test_kill_counter_reports_temporal_downed_context_without_claiming_target_match(self):
+        rows = [
+            self.make_row(28.0, "full_frame", "+150 Enemy Downed"),
+            self.make_row(32.5, "kill_confirmation_bottom_center", "17TH KILL ELIMINATED:"),
+        ]
+        result = interpret_hud_scan.interpret_records(rows, window_id="CLIP1_FULL")
+        event = result["candidate_kills"][0]
+        self.assertEqual(
+            event["downed_context"]["relation"],
+            "notificacao_downed_visivel_antes_ou_durante_o_contador",
+        )
+        self.assertFalse(event["downed_context"]["target_identity_confirmed"])
+        self.assertEqual(
+            event["downed_context"]["related_notification_group_ids"],
+            ["DOWNED-001"],
+        )
+
+    def test_gap_between_downed_notifications_creates_two_groups(self):
+        rows = [
+            self.make_row(1.0, "full_frame", "+150 Enemy Downed"),
+            self.make_row(3.0, "full_frame", "+150 Enemy Downed"),
+        ]
+        result = interpret_hud_scan.interpret_records(rows)
+        self.assertEqual(result["summary"]["downed_notification_groups"], 2)
 
     def test_wrong_ordinal_suffix_is_rejected(self):
         rows = [
