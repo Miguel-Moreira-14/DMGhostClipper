@@ -41,10 +41,10 @@ Não são instalados modelos nem drivers. O instalador só cria um ambiente Pyth
 
 Abrir PowerShell normal (não é necessário executar como Administrador), ir para a raiz do clone e executar:
 
-\`\`\`powershell
+```powershell
 Set-Location 'E:\Projectos\DMGhostClipper-QwenPoC'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\realtime_observer\install.ps1'
-\`\`\`
+```
 
 O script cria experiments/qwen3vl/realtime_observer/.venv, instala as dependências, compila os dois módulos e executa os testes unitários.
 
@@ -58,9 +58,9 @@ O script cria experiments/qwen3vl/realtime_observer/.venv, instala as dependênc
 
 ## Configurar a fonte do jogo
 
-\`\`\`powershell
+```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\realtime_observer\configure.ps1'
-\`\`\`
+```
 
 O assistente liga ao OBS, pede a palavra-passe sem a guardar, mostra as fontes de entrada e permite selecionar a fonte do jogo. Depois valida que o OBS consegue devolver uma imagem. A configuração fica em %APPDATA%\DMGhostClipperObserver\config.json; a palavra-passe não fica guardada.
 
@@ -68,9 +68,9 @@ Se a fonte não devolver uma imagem real do jogo, escolhe outra entrada em OBS e
 
 ## Diagnóstico antes de jogar
 
-\`\`\`powershell
+```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\realtime_observer\doctor.ps1'
-\`\`\`
+```
 
 O diagnóstico verifica ligação WebSocket, fonte OBS e screenshot, Windows OCR e idioma inglês, Ollama e capacidade vision do modelo Qwen e pasta local para registos.
 
@@ -80,9 +80,9 @@ Se o Replay Buffer não estiver configurado, o diagnóstico avisa; o modo de obs
 
 Executar:
 
-\`\`\`powershell
+```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\realtime_observer\start.ps1'
-\`\`\`
+```
 
 É pedida a palavra-passe WebSocket. Entra no Warzone e joga normalmente. O programa mostra os candidatos detetados, espera o Qwen e regista decisões. **Este modo não guarda clips nem inicia/altera o Replay Buffer.**
 
@@ -92,9 +92,9 @@ Termina com Ctrl+C. Analisa os registos em %USERPROFILE%\Videos\DMGhostClipperOb
 
 Só depois de confirmares que a fonte e os candidatos fazem sentido, executa:
 
-\`\`\`powershell
+```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\realtime_observer\start.ps1' -AutoSave
-\`\`\`
+```
 
 O programa pede que escrevas exatamente GUARDAR para ativar a gravação automática.
 
