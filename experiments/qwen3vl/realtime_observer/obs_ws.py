@@ -260,7 +260,9 @@ class ObsWebSocket:
         self.request("StopReplayBuffer")
 
     def save_replay_buffer(self) -> str | None:
-        response = self.request("SaveReplayBuffer", timeout=max(self.timeout, 15.0))
+        # SaveReplayBuffer has no response fields in OBS WebSocket v5.
+        self.request("SaveReplayBuffer", timeout=max(self.timeout, 15.0))
+        response = self.request("GetLastReplayBufferReplay")
         path = response.get("savedReplayPath")
         return str(path) if path else None
 
