@@ -589,9 +589,8 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
     worker: WindowsOCR | None = None
     started_replay_here = False
     last_saved_at = 0.0
-    last_candidate_signature = ""
-    last_candidate_at = 0.0
     active_candidate: dict[str, Any] | None = None
+    run_started = time.monotonic()
     pending: list[tuple[Future[dict[str, Any]], dict[str, Any]]] = []
     scheduled_saves: list[tuple[float, dict[str, Any], dict[str, Any]]] = []
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="qwen-review")
@@ -665,43 +664,60 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             signals = detect_hud_signals(ocr_text)
             now = time.monotonic()
 
+            group_gap = float(config["analysis"]["candidate_group_gap_seconds"])
             if signals:
-                signature = "|".join(sorted(signals)) + ":" + normalize_hud_text(ocr_text)[:120]
-                if not (
-                    signature == last_candidate_signature
-                    and now - last_candidate_at < 5.0
+                # A continuous HUD toast remains one candidate even when OCR
+                # returns the same text on several consecutive screenshots.
+                if (
+                    active_candidate is not None
+                    and now - active_candidate["last_seen_monotonic"] > group_gap
                 ):
-                    if active_candidate is None:
-                        active_candidate = {
-                            "event_id": "EVT-" + uuid.uuid4().hex[:10].upper(),
-                            "observed_at": now_utc,
-                            "elapsed_seconds": now - next_tick,
-                            "first_seen_monotonic": now,
-                            "last_seen_monotonic": now,
-                            "signals": list(signals),
-                            "ocr_text": ocr_text,
-                            "images": list(frame_history),
-                        }
-                    else:
-                        active_candidate["last_seen_monotonic"] = now
-                        active_candidate["signals"] = sorted(
-                            set(active_candidate["signals"]).union(signals)
-                        )
+                    candidate = active_candidate
+                    active_candidate = None
+                    candidate["elapsed_seconds"] = max(
+                        0.0, candidate["last_seen_monotonic"] - candidate["first_seen_monotonic"]
+                    )
+                    candidate_image_path = (
+                        run_dir / "candidate-frames" / (candidate["event_id"] + ".jpg")
+                    )
+                    candidate_image_path.write_bytes(candidate["images"][-1])
+                    candidate["image_path"] = str(candidate_image_path)
+                    finalize_candidate(
+                        candidate, executor, config, pending,
+                        int(config["analysis"]["max_pending_qwen"]), run_dir
+                    )
+
+                if active_candidate is None:
+                    active_candidate = {
+                        "event_id": "EVT-" + uuid.uuid4().hex[:10].upper(),
+                        "observed_at": now_utc,
+                        "elapsed_seconds": now - run_started,
+                        "first_seen_monotonic": now,
+                        "last_seen_monotonic": now,
+                        "signals": list(signals),
+                        "ocr_text": ocr_text,
+                        "images": list(frame_history),
+                    }
+                else:
+                    active_candidate["last_seen_monotonic"] = now
+                    active_candidate["signals"] = sorted(
+                        set(active_candidate["signals"]).union(signals)
+                    )
+                    normalized = normalize_hud_text(ocr_text)
+                    previous = normalize_hud_text(active_candidate["ocr_text"])
+                    if normalized and normalized not in previous:
                         active_candidate["ocr_text"] = (
                             active_candidate["ocr_text"] + "\n" + ocr_text
                         )[-3000:]
-                        active_candidate["images"] = list(frame_history)
-                    last_candidate_signature = signature
-                    last_candidate_at = now
+                    active_candidate["images"] = list(frame_history)
             elif (
                 active_candidate is not None
-                and now - active_candidate["last_seen_monotonic"]
-                >= float(config["analysis"]["candidate_group_gap_seconds"])
+                and now - active_candidate["last_seen_monotonic"] >= group_gap
             ):
                 candidate = active_candidate
                 active_candidate = None
                 candidate["elapsed_seconds"] = max(
-                    0.0, now - candidate["first_seen_monotonic"]
+                    0.0, candidate["last_seen_monotonic"] - candidate["first_seen_monotonic"]
                 )
                 safe_name = candidate["event_id"] + ".jpg"
                 candidate_image_path = run_dir / "candidate-frames" / safe_name
