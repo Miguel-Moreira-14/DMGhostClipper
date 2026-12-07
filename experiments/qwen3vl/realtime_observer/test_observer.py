@@ -7,6 +7,7 @@ from observer import (
     parse_qwen_response,
     default_config,
     load_config,
+    persist_candidate_images,
 )
 
 
@@ -64,6 +65,25 @@ class RealtimeObserverTests(unittest.TestCase):
     def test_qwen_rejects_invalid_schema(self):
         with self.assertRaises(ValueError):
             parse_qwen_response(raw_response({"decision": "save_clip"}))
+
+    def test_candidate_persists_all_three_qwen_evidence_images(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "candidate-frames").mkdir()
+            candidate = {
+                "event_id": "EVT-TEST",
+                "images": [b"frame-one", b"frame-two", b"frame-three", b"frame-four"],
+            }
+            persist_candidate_images(candidate, root)
+            self.assertEqual(len(candidate["image_paths"]), 3)
+            self.assertEqual(
+                [Path(path).read_bytes() for path in candidate["image_paths"]],
+                [b"frame-two", b"frame-three", b"frame-four"],
+            )
+            self.assertEqual(candidate["image_path"], candidate["image_paths"][-1])
 
     def test_default_config_is_local_only(self):
         config = default_config()
