@@ -556,8 +556,15 @@ def doctor(config_path: Path, password: str) -> int:
         image = obs.get_source_screenshot(source)
         width, height = image_dimensions(image)
         print(f"OK: fonte '{source}', imagem {width}x{height}")
-        replay_active = obs.get_replay_buffer_status()
-        print("Replay Buffer: ativo" if replay_active else "Replay Buffer: inativo")
+        try:
+            replay_active = obs.get_replay_buffer_status()
+            print("Replay Buffer: ativo" if replay_active else "Replay Buffer: configurado, mas inativo")
+        except Exception:
+            replay_active = False
+            print(
+                "AVISO: Replay Buffer ainda não está ativado em OBS > Definições > "
+                "Saída > Replay Buffer. O modo de observação funciona na mesma."
+            )
     print("\n[2/4] Windows OCR")
     ocr = probe_ocr()
     print(f"OK: {ocr.get('language')} disponível")
@@ -629,7 +636,17 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
         model = probe_ollama(config["ollama"]["model"])
         print(f"[OLLAMA] {model['model']} disponível com visão.")
 
-        replay_active = obs.get_replay_buffer_status()
+        replay_active = False
+        if auto_save:
+            try:
+                replay_active = obs.get_replay_buffer_status()
+            except Exception as exc:
+                raise RuntimeError(
+                    "O Replay Buffer não está configurado no OBS. Ativa primeiro "
+                    "OBS > Definições > Saída > Replay Buffer, define o tempo máximo "
+                    "para pelo menos 60 segundos e volta a executar. "
+                    f"Detalhe: {exc}"
+                ) from exc
         if auto_save and not replay_active:
             try:
                 obs.start_replay_buffer()
@@ -643,8 +660,8 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 ) from exc
         elif replay_active:
             print("[OBS] Replay Buffer já estava ativo.")
-        elif not auto_save:
-            print("[OBS] Replay Buffer não é necessário no modo de observação.")
+        else:
+            print("[OBS] Modo de observação: o Replay Buffer não foi consultado nem alterado.")
 
         temp_dir = Path(tempfile.mkdtemp(prefix="dmghost-observer-"))
         temp_image = temp_dir / "current-frame.jpg"
