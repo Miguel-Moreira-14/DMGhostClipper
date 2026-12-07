@@ -1,0 +1,88 @@
+import json
+import unittest
+
+from observer import (
+    detect_hud_signals,
+    normalize_hud_text,
+    parse_qwen_response,
+    default_config,
+    load_config,
+)
+
+
+def raw_response(payload, done_reason="stop"):
+    return {
+        "done_reason": done_reason,
+        "message": {"content": json.dumps(payload, ensure_ascii=False)},
+    }
+
+
+class RealtimeObserverTests(unittest.TestCase):
+    def test_enemy_killed_is_detected(self):
+        self.assertIn("enemy_killed", detect_hud_signals("50 XP | ENEMY KILLED"))
+
+    def test_short_enemy_down_is_downed_not_killed(self):
+        signals = detect_hud_signals("50 XP | ENEMY DOWN")
+        self.assertIn("enemy_downed", signals)
+        self.assertNotIn("enemy_killed", signals)
+        self.assertNotIn("elimination", signals)
+
+    def test_armor_break_and_xp_are_not_candidate_events(self):
+        self.assertEqual(detect_hud_signals("252 XP | ARMOR BREAK"), [])
+
+    def test_double_triple_and_wipe_are_distinct(self):
+        self.assertIn("double_kill", detect_hud_signals("DOUBLE KILL"))
+        self.assertIn("triple_kill", detect_hud_signals("TRIPLE KILL"))
+        self.assertIn("squad_wipe", detect_hud_signals("SQUAD WIPED"))
+
+    def test_standalone_killed_is_not_promoted_to_enemy_killed(self):
+        self.assertNotIn("enemy_killed", detect_hud_signals("150 XP | KILLED"))
+
+    def test_normalization_is_stable(self):
+        self.assertEqual(normalize_hud_text("  enemy   killed\n50 XP "), "ENEMY KILLED 50 XP")
+
+    def test_qwen_down_is_not_renamed_as_kill(self):
+        payload = {
+            "decision": "save_clip",
+            "category": "enemy_downed",
+            "event_summary": "Um inimigo foi derrubado.",
+            "visible_evidence": ["ENEMY DOWNED"],
+            "uncertainty": "Não há eliminação visível.",
+        }
+        result = parse_qwen_response(raw_response(payload))
+        self.assertTrue(result["event_summary"].startswith("Derrube observado"))
+        self.assertEqual(result["category"], "enemy_downed")
+
+    def test_qwen_rejects_truncated_output(self):
+        payload = {
+            "decision": "ignore", "category": "unknown", "event_summary": "",
+            "visible_evidence": [], "uncertainty": "",
+        }
+        with self.assertRaises(ValueError):
+            parse_qwen_response(raw_response(payload, done_reason="length"))
+
+    def test_qwen_rejects_invalid_schema(self):
+        with self.assertRaises(ValueError):
+            parse_qwen_response(raw_response({"decision": "save_clip"}))
+
+    def test_default_config_is_local_only(self):
+        config = default_config()
+        self.assertEqual(config["ollama"]["url"], "http://127.0.0.1:11434")
+        self.assertEqual(config["obs"]["url"], "ws://127.0.0.1:4455")
+
+    def test_load_config_rejects_remote_ollama(self):
+        config = default_config()
+        config["obs"]["source_name"] = "Game Capture"
+        config["ollama"]["url"] = "https://example.com"
+        # Test validation by creating only a temporary config file.
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "config.json"
+            path.write_text(json.dumps(config), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_config(path)
+
+
+if __name__ == "__main__":
+    unittest.main()
