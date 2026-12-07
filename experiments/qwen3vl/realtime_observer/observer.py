@@ -1,0 +1,864 @@
+from __future__ import annotations
+
+import argparse
+import base64
+import getpass
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+from PIL import Image
+
+from obs_ws import ObsWebSocket, ObsWebSocketError
+
+
+HERE = Path(__file__).resolve().parent
+OCR_WORKER = HERE.parent / "windows_ocr_worker.ps1"
+DEFAULT_CONFIG_PATH = (
+    Path(os.environ.get("APPDATA", str(Path.home())))
+    / "DMGhostClipperObserver"
+    / "config.json"
+)
+OLLAMA_URL = "http://127.0.0.1:11434"
+
+EVENT_PATTERNS = {
+    "enemy_killed": re.compile(r"\bENEMY\s+KILLED\b", re.IGNORECASE),
+    "elimination": re.compile(r"\bELIMINAT(?:ION|ED)\b", re.IGNORECASE),
+    "double_kill": re.compile(r"\bDOUBLE\s+KILL\b", re.IGNORECASE),
+    "triple_kill": re.compile(r"\bTRIPLE\s+KILL\b", re.IGNORECASE),
+    "squad_wipe": re.compile(r"\b(?:SQUAD|TEAM)\s+WIPE(?:D)?\b", re.IGNORECASE),
+    "enemy_downed": re.compile(r"\bENEMY\s+DOWN(?:ED)?\b|\bDOWNED\b", re.IGNORECASE),
+    "headshot": re.compile(r"\bHEADSHOT\b", re.IGNORECASE),
+    "victory": re.compile(r"\bVICTORY\b|\bWARZONE\s+WIN\b", re.IGNORECASE),
+}
+
+QWEN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "decision": {"type": "string", "enum": ["save_clip", "ignore", "uncertain"]},
+        "category": {
+            "type": "string",
+            "enum": [
+                "enemy_downed", "elimination", "double_kill", "triple_kill",
+                "squad_wipe", "headshot_elimination", "victory",
+                "combat_highlight", "other_highlight", "unknown",
+            ],
+        },
+        "event_summary": {"type": "string", "maxLength": 240},
+        "visible_evidence": {
+            "type": "array", "items": {"type": "string", "maxLength": 160},
+            "maxItems": 6,
+        },
+        "uncertainty": {"type": "string", "maxLength": 300},
+    },
+    "required": [
+        "decision", "category", "event_summary", "visible_evidence", "uncertainty"
+    ],
+    "additionalProperties": False,
+}
+
+QWEN_PROMPT = """És um revisor conservador de imagens de Call of Duty Warzone.
+Recebes 1 a 3 imagens consecutivas e o texto que o OCR local conseguiu ler.
+Decide apenas se este momento merece ser guardado como clip.
+Regras obrigatórias:
+- Inspeciona as imagens; o texto OCR é uma pista e pode estar errado.
+- Não inventes texto, mortes, vítimas, nomes, contadores ou acontecimentos.
+- ENEMY DOWN / ENEMY DOWNED significa apenas derrube, nunca eliminação confirmada.
+- ENEMY KILLED, ELIMINATION/ELIMINATED, DOUBLE KILL, TRIPLE KILL e SQUAD/TEAM WIPED são sinais relevantes apenas se forem realmente visíveis nas imagens.
+- XP, dano, Armor Break, loot ou tiros isolados não são, por si só, uma kill nem motivo suficiente para guardar um clip.
+- Usa save_clip apenas quando existe evidência visual clara de um acontecimento interessante.
+- Usa ignore quando as imagens contradizem o OCR ou não mostram um momento digno de clip.
+- Usa uncertain quando a imagem não permite decidir. Não transformes incerteza em confirmação.
+- A categoria enemy_downed não pode ser apresentada como eliminação.
+Responde exclusivamente no JSON exigido, em português de Portugal."""
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def default_config() -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "obs": {"url": "ws://127.0.0.1:4455", "source_name": ""},
+        "ollama": {"url": OLLAMA_URL, "model": "qwen3-vl:4b-instruct", "timeout_seconds": 35},
+        "capture": {
+            "interval_seconds": 0.5,
+            "image_width": 1600,
+            "image_height": 900,
+            "image_quality": 82,
+        },
+        "analysis": {
+            "candidate_group_gap_seconds": 2.5,
+            "post_event_seconds": 2.0,
+            "minimum_save_gap_seconds": 12.0,
+            "max_pending_qwen": 2,
+            "num_ctx": 4096,
+            "num_predict": 300,
+        },
+        "storage": {
+            "directory": str(Path.home() / "Videos" / "DMGhostClipperObserver"),
+        },
+    }
+
+
+def load_config(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"Configuração não encontrada: {path}. Executa primeiro install.ps1 e configure.ps1."
+        )
+    config = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(config, dict) or config.get("schema_version") != 1:
+        raise ValueError("A configuração não tem schema_version 1.")
+    for section in ("obs", "ollama", "capture", "analysis", "storage"):
+        if not isinstance(config.get(section), dict):
+            raise ValueError(f"Secção de configuração inválida: {section}.")
+    if not config["obs"].get("source_name"):
+        raise ValueError("Não foi escolhida uma fonte OBS. Executa configure.ps1.")
+    if config["ollama"].get("url") != OLLAMA_URL:
+        raise ValueError("Por segurança, o Ollama tem de estar em 127.0.0.1:11434.")
+    interval = float(config["capture"].get("interval_seconds", 0.5))
+    if interval < 0.25 or interval > 5.0:
+        raise ValueError("capture.interval_seconds tem de estar entre 0,25 e 5 segundos.")
+    width = int(config["capture"].get("image_width", 1600))
+    height = int(config["capture"].get("image_height", 900))
+    quality = int(config["capture"].get("image_quality", 82))
+    if not (320 <= width <= 4096 and 240 <= height <= 4096):
+        raise ValueError("Dimensões de captura fora dos limites permitidos.")
+    if not (40 <= quality <= 100):
+        raise ValueError("Qualidade JPEG tem de estar entre 40 e 100.")
+    return config
+
+
+def detect_hud_signals(text: str) -> list[str]:
+    """Return literal HUD signal categories; this stage never confirms a kill."""
+    if not isinstance(text, str) or not text.strip():
+        return []
+    return [name for name, pattern in EVENT_PATTERNS.items() if pattern.search(text)]
+
+
+def normalize_hud_text(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "")).strip().upper()
+
+
+def parse_qwen_response(raw: dict[str, Any]) -> dict[str, Any]:
+    message = raw.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str):
+        raise ValueError("Ollama não devolveu texto do modelo.")
+    if raw.get("done_reason") == "length":
+        raise ValueError("A resposta Qwen ficou truncada.")
+    try:
+        result = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise ValueError("O Qwen não devolveu JSON válido.") from exc
+    if not isinstance(result, dict):
+        raise ValueError("A resposta Qwen não é um objeto JSON.")
+    required = {
+        "decision", "category", "event_summary", "visible_evidence", "uncertainty"
+    }
+    if set(result) != required:
+        raise ValueError("A resposta Qwen não respeita o schema esperado.")
+    if result["decision"] not in {"save_clip", "ignore", "uncertain"}:
+        raise ValueError("Decisão Qwen inválida.")
+    allowed_categories = {
+        "enemy_downed", "elimination", "double_kill", "triple_kill",
+        "squad_wipe", "headshot_elimination", "victory",
+        "combat_highlight", "other_highlight", "unknown",
+    }
+    if result["category"] not in allowed_categories:
+        raise ValueError("Categoria Qwen inválida.")
+    if not isinstance(result["event_summary"], str) or len(result["event_summary"]) > 240:
+        raise ValueError("Resumo Qwen inválido.")
+    if not isinstance(result["uncertainty"], str) or len(result["uncertainty"]) > 300:
+        raise ValueError("Campo uncertainty Qwen inválido.")
+    evidence = result["visible_evidence"]
+    if (
+        not isinstance(evidence, list) or len(evidence) > 6
+        or any(not isinstance(item, str) or len(item) > 160 for item in evidence)
+    ):
+        raise ValueError("Lista visible_evidence inválida.")
+    if result["category"] == "enemy_downed" and result["decision"] == "save_clip":
+        # A down is an interesting moment, but it must never be reported as a kill.
+        result["event_summary"] = "Derrube observado; eliminação não confirmada. " + result["event_summary"]
+    return result
+
+
+def qwen_review(
+    config: dict[str, Any],
+    images: list[bytes],
+    ocr_text: str,
+) -> dict[str, Any]:
+    if not images:
+        raise ValueError("Não há imagens para enviar ao Qwen.")
+    encoded = [base64.b64encode(item).decode("ascii") for item in images[:3]]
+    prompt = (
+        QWEN_PROMPT
+        + "\n\nTEXTO OCR LOCAL (pode conter erros):\n"
+        + (ocr_text[:1800] if ocr_text else "(sem texto reconhecido)")
+    )
+    body = {
+        "model": config["ollama"]["model"],
+        "stream": False,
+        "format": QWEN_SCHEMA,
+        "keep_alive": "5m",
+        "options": {
+            "temperature": 0,
+            "num_ctx": int(config["analysis"].get("num_ctx", 4096)),
+            "num_predict": int(config["analysis"].get("num_predict", 300)),
+        },
+        "messages": [{"role": "user", "content": prompt, "images": encoded}],
+    }
+    timeout = float(config["ollama"].get("timeout_seconds", 35))
+    with httpx.Client(
+        timeout=httpx.Timeout(timeout),
+        trust_env=False,
+        follow_redirects=False,
+    ) as client:
+        response = client.post(OLLAMA_URL + "/api/chat", json=body)
+        response.raise_for_status()
+        raw = response.json()
+    return parse_qwen_response(raw)
+
+
+class WindowsOCR:
+    """Persistent Windows OCR process using the existing local WinRT worker."""
+
+    def __init__(self, language: str = "en-US") -> None:
+        import queue
+        import subprocess
+
+        if not OCR_WORKER.is_file():
+            raise FileNotFoundError(f"Worker Windows OCR não encontrado: {OCR_WORKER}")
+        self._queue = queue.Queue()
+        self._process = subprocess.Popen(
+            [
+                "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                "-File", str(OCR_WORKER), "-LanguageTag", language,
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            shell=False,
+        )
+        self._reader = threading.Thread(target=self._read_output, daemon=True)
+        self._reader.start()
+
+    def _read_output(self) -> None:
+        assert self._process.stdout is not None
+        try:
+            for line in iter(self._process.stdout.readline, ""):
+                self._queue.put(line)
+        finally:
+            self._queue.put(None)
+
+    def request(self, payload: dict[str, Any], timeout: float = 20.0) -> dict[str, Any]:
+        import queue
+
+        if self._process.poll() is not None:
+            raise RuntimeError(f"Windows OCR terminou: {self._process.returncode}")
+        assert self._process.stdin is not None
+        self._process.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        self._process.stdin.flush()
+        try:
+            line = self._queue.get(timeout=timeout)
+        except queue.Empty as exc:
+            raise TimeoutError("Windows OCR excedeu o tempo limite.") from exc
+        if line is None:
+            raise RuntimeError("Windows OCR fechou a saída.")
+        result = json.loads(line)
+        if "error" in result:
+            raise RuntimeError("Windows OCR: " + str(result["error"]))
+        return result
+
+    def close(self) -> None:
+        if self._process.poll() is None:
+            self._process.terminate()
+            try:
+                self._process.wait(timeout=4)
+            except Exception:
+                self._process.kill()
+        for stream in (self._process.stdin, self._process.stdout):
+            if stream:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        self._reader.join(timeout=1)
+
+
+def probe_ocr() -> dict[str, Any]:
+    worker = WindowsOCR("en-US")
+    try:
+        result = worker.request({"probe": True}, timeout=15)
+    finally:
+        worker.close()
+    if not result.get("available"):
+        raise RuntimeError("O Windows OCR não está disponível.")
+    languages = [str(x).lower() for x in result.get("available_languages", [])]
+    if "en-us" not in languages and not any(x.startswith("en-") for x in languages):
+        raise RuntimeError(
+            "Não foi encontrado um motor OCR inglês. Instala o idioma inglês "
+            "nas funcionalidades de idioma do Windows."
+        )
+    return result
+
+
+def probe_ollama(model: str) -> dict[str, Any]:
+    with httpx.Client(timeout=5, trust_env=False, follow_redirects=False) as client:
+        version = client.get(OLLAMA_URL + "/api/version")
+        version.raise_for_status()
+        tags_response = client.get(OLLAMA_URL + "/api/tags")
+        tags_response.raise_for_status()
+        tags = tags_response.json()
+        match = next(
+            (
+                item for item in tags.get("models", [])
+                if item.get("name") == model
+                or str(item.get("name", "")).startswith(model + ":")
+            ),
+            None,
+        )
+        if match is None:
+            raise RuntimeError(
+                f"Modelo local {model} não instalado. O instalador não descarrega modelos."
+            )
+        show_response = client.post(OLLAMA_URL + "/api/show", json={"model": match["name"]})
+        show_response.raise_for_status()
+        details = show_response.json()
+    if "vision" not in details.get("capabilities", []):
+        raise RuntimeError(f"O modelo {model} não declara capacidade vision.")
+    return {
+        "version": version.json().get("version"),
+        "model": match.get("name"),
+        "digest": match.get("digest"),
+        "capabilities": details.get("capabilities", []),
+    }
+
+
+def extract_ocr_text(result: dict[str, Any]) -> str:
+    regions = result.get("regions")
+    if not isinstance(regions, list):
+        return ""
+    return "\n".join(
+        str(item.get("text", "")).strip()
+        for item in regions
+        if isinstance(item, dict) and str(item.get("text", "")).strip()
+    ).strip()
+
+
+def write_jsonl(path: Path, item: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(item, ensure_ascii=False) + "\n")
+        stream.flush()
+
+
+def image_dimensions(data: bytes) -> tuple[int, int]:
+    from io import BytesIO
+    with Image.open(BytesIO(data)) as image:
+        image.verify()
+    with Image.open(BytesIO(data)) as image:
+        return image.size
+
+
+def capture_ocr(
+    obs: ObsWebSocket,
+    worker: WindowsOCR,
+    source_name: str,
+    capture_config: dict[str, Any],
+    temp_image: Path,
+) -> tuple[bytes, str, tuple[int, int]]:
+    image_data = obs.get_source_screenshot(
+        source_name,
+        int(capture_config.get("image_width", 1600)),
+        int(capture_config.get("image_height", 900)),
+        int(capture_config.get("image_quality", 82)),
+    )
+    dimensions = image_dimensions(image_data)
+    temp_image.write_bytes(image_data)
+    ocr_result = worker.request({
+        "path": str(temp_image.resolve()),
+        "regions": [{"name": "full_frame", "x": 0, "y": 0, "w": 1, "h": 1}],
+        "details": False,
+    })
+    return image_data, extract_ocr_text(ocr_result), dimensions
+
+
+def create_event_directory(base: Path) -> Path:
+    base.mkdir(parents=True, exist_ok=True)
+    run_dir = base / datetime.now().strftime("session-%Y%m%d-%H%M%S")
+    run_dir.mkdir(parents=False, exist_ok=False)
+    (run_dir / "candidate-frames").mkdir()
+    return run_dir
+
+
+def log_candidate_result(
+    run_dir: Path,
+    candidate: dict[str, Any],
+    qwen_result: dict[str, Any] | None,
+    error: str | None,
+    auto_save: bool,
+    saved_path: str | None = None,
+) -> None:
+    image_path = candidate.get("image_path")
+    record = {
+        "event_id": candidate["event_id"],
+        "observed_at": candidate["observed_at"],
+        "elapsed_seconds": round(candidate["elapsed_seconds"], 3),
+        "ocr_text": candidate["ocr_text"],
+        "ocr_signals": candidate["signals"],
+        "qwen": qwen_result,
+        "qwen_error": error,
+        "decision": (
+            qwen_result.get("decision") if isinstance(qwen_result, dict) else "uncertain"
+        ),
+        "clip_saved": bool(saved_path),
+        "saved_replay_path": saved_path,
+        "visual_confirmation": False,
+        "kill_confirmed": False,
+        "candidate_image": str(image_path) if image_path else None,
+        "auto_save_enabled": auto_save,
+    }
+    write_jsonl(run_dir / "events.jsonl", record)
+    if isinstance(qwen_result, dict):
+        print(
+            f"[QWEN] {candidate['event_id']} | {qwen_result['decision']} | "
+            f"{qwen_result['category']} | {qwen_result['event_summary']}",
+            flush=True,
+        )
+    elif error:
+        print(f"[QWEN] {candidate['event_id']} | incerto | {error}", flush=True)
+    if saved_path:
+        print(f"[CLIP GUARDADO] {saved_path}", flush=True)
+    elif auto_save and isinstance(qwen_result, dict) and qwen_result.get("decision") == "save_clip":
+        print("[AVISO] O Qwen aprovou, mas o OBS não devolveu o caminho do replay.", flush=True)
+
+
+def finalize_candidate(
+    candidate: dict[str, Any],
+    executor: ThreadPoolExecutor,
+    config: dict[str, Any],
+    pending: list[tuple[Future[dict[str, Any]], dict[str, Any]]],
+    max_pending: int,
+    run_dir: Path,
+) -> None:
+    if len(pending) >= max_pending:
+        candidate["queue_error"] = "Fila Qwen cheia; candidato não analisado para evitar acumular atrasos."
+        print(f"[IGNORADO] {candidate['event_id']} | fila Qwen cheia", flush=True)
+        write_jsonl(run_dir / "events.jsonl", {
+            "event_id": candidate["event_id"],
+            "observed_at": candidate["observed_at"],
+            "ocr_text": candidate["ocr_text"],
+            "ocr_signals": candidate["signals"],
+            "decision": "uncertain",
+            "qwen_error": candidate["queue_error"],
+            "clip_saved": False,
+            "visual_confirmation": False,
+            "kill_confirmed": False,
+            "auto_save_enabled": False,
+        })
+        return
+    images = candidate["images"][-3:]
+    future = executor.submit(qwen_review, config, images, candidate["ocr_text"])
+    pending.append((future, candidate))
+    print(
+        f"[CANDIDATO] {candidate['event_id']} | "
+        f"{', '.join(candidate['signals'])} | Qwen a analisar",
+        flush=True,
+    )
+
+
+def configure(config_path: Path) -> None:
+    print("===== CONFIGURAÇÃO DO OBSERVADOR DMGHOSTCLIPPER =====")
+    url = input("OBS WebSocket [ws://127.0.0.1:4455]: ").strip() or "ws://127.0.0.1:4455"
+    password = getpass.getpass("Palavra-passe OBS WebSocket (não será guardada): ")
+    client = ObsWebSocket(url, password)
+    try:
+        client.connect()
+        print(f"OBS ligado: {client.obs_version}; WebSocket {client.websocket_version}")
+        inputs = client.get_inputs()
+        if not inputs:
+            raise RuntimeError("O OBS não devolveu fontes de entrada.")
+        print("\nFontes disponíveis:")
+        for index, item in enumerate(inputs, start=1):
+            print(f"  {index:2d}. {item.get('inputName')} [{item.get('inputKind')}]")
+        print(
+            "\nEscolhe a fonte de captura do jogo (normalmente Game Capture), "
+            "não a cena inteira com webcam/overlays."
+        )
+        selected = int(input("Número da fonte: ").strip())
+        if selected < 1 or selected > len(inputs):
+            raise ValueError("Número de fonte fora da lista.")
+        source_name = str(inputs[selected - 1].get("inputName", ""))
+        if not source_name:
+            raise ValueError("A fonte escolhida não tem nome.")
+        config = default_config()
+        config["obs"]["url"] = url
+        config["obs"]["source_name"] = source_name
+        screenshot = client.get_source_screenshot(source_name)
+        width, height = image_dimensions(screenshot)
+        print(f"\nImagem de teste recebida: {width}x{height}")
+    finally:
+        client.close()
+
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    if config_path.exists():
+        raise FileExistsError(
+            f"A configuração já existe e não será substituída: {config_path}"
+        )
+    config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"\nConfiguração guardada: {config_path}")
+    print("A palavra-passe OBS não foi guardada. Será pedida ao iniciar o observador.")
+
+
+def list_sources(config_path: Path, password: str) -> None:
+    config = load_config(config_path)
+    with ObsWebSocket(config["obs"]["url"], password) as obs:
+        print(f"OBS {obs.obs_version} / WebSocket {obs.websocket_version}")
+        for item in obs.get_inputs():
+            print(f"{item.get('inputName')} [{item.get('inputKind')}]")
+
+
+def doctor(config_path: Path, password: str) -> int:
+    config = load_config(config_path)
+    print("===== DIAGNÓSTICO DMGHOSTCLIPPER REALTIME =====")
+    print("\n[1/4] OBS WebSocket")
+    with ObsWebSocket(config["obs"]["url"], password) as obs:
+        version = obs.get_version()
+        print(
+            f"OK: OBS {version.get('obsVersion')} / WebSocket "
+            f"{version.get('obsWebSocketVersion')}"
+        )
+        inputs = obs.get_inputs()
+        names = {str(item.get("inputName")) for item in inputs}
+        source = config["obs"]["source_name"]
+        if source not in names:
+            raise RuntimeError(
+                f"A fonte configurada '{source}' já não existe. Executa configure.ps1."
+            )
+        image = obs.get_source_screenshot(source)
+        width, height = image_dimensions(image)
+        print(f"OK: fonte '{source}', imagem {width}x{height}")
+        replay_active = obs.get_replay_buffer_status()
+        print("Replay Buffer: ativo" if replay_active else "Replay Buffer: inativo")
+    print("\n[2/4] Windows OCR")
+    ocr = probe_ocr()
+    print(f"OK: {ocr.get('language')} disponível")
+    print("\n[3/4] Ollama e modelo de visão")
+    model = probe_ollama(config["ollama"]["model"])
+    print(f"OK: Ollama {model['version']} | {model['model']} | visão")
+    print("\n[4/4] Armazenamento")
+    output = Path(config["storage"]["directory"]).expanduser()
+    output.mkdir(parents=True, exist_ok=True)
+    print(f"OK: {output}")
+    print("\nDiagnóstico concluído. Não foram guardados clips nem alteradas definições OBS.")
+    return 0
+
+
+def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
+    config = load_config(config_path)
+    source_name = str(config["obs"]["source_name"])
+    run_dir = create_event_directory(Path(config["storage"]["directory"]).expanduser())
+    print(f"Resultados locais desta sessão: {run_dir}")
+    print(f"Fonte OBS: {source_name}")
+    print(
+        "Modo: GUARDA AUTOMÁTICA" if auto_save
+        else "Modo: OBSERVAÇÃO (não guarda clips)"
+    )
+    print("O jogo e a imagem apresentada no ecrã não são alterados.")
+    print("Ollama só é contactado em 127.0.0.1:11434. Ctrl+C para terminar.")
+
+    obs = ObsWebSocket(config["obs"]["url"], password, timeout=10)
+    worker: WindowsOCR | None = None
+    started_replay_here = False
+    last_saved_at = 0.0
+    last_candidate_signature = ""
+    last_candidate_at = 0.0
+    active_candidate: dict[str, Any] | None = None
+    pending: list[tuple[Future[dict[str, Any]], dict[str, Any]]] = []
+    scheduled_saves: list[tuple[float, dict[str, Any], dict[str, Any]]] = []
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="qwen-review")
+    frame_history: deque[bytes] = deque(maxlen=3)
+    interval = float(config["capture"]["interval_seconds"])
+    next_tick = time.monotonic()
+    stop_reason = "normal"
+
+    try:
+        obs.connect()
+        version = obs.get_version()
+        inputs = obs.get_inputs()
+        if source_name not in {str(x.get("inputName")) for x in inputs}:
+            raise RuntimeError(f"Fonte OBS não encontrada: {source_name}. Executa configure.ps1.")
+        test_frame = obs.get_source_screenshot(
+            source_name,
+            int(config["capture"]["image_width"]),
+            int(config["capture"]["image_height"]),
+            int(config["capture"]["image_quality"]),
+        )
+        dims = image_dimensions(test_frame)
+        print(
+            f"Ligado ao OBS {version.get('obsVersion')}; captura {dims[0]}x{dims[1]}."
+        )
+        print("[OCR] A iniciar Windows OCR en-US...")
+        worker = WindowsOCR("en-US")
+        probe = worker.request({"probe": True}, timeout=15)
+        available_languages = [str(x).lower() for x in probe.get("available_languages", [])]
+        if not probe.get("available") or (
+            "en-us" not in available_languages
+            and not any(x.startswith("en-") for x in available_languages)
+        ):
+            raise RuntimeError("O Windows OCR inglês não está disponível.")
+
+        print("[OLLAMA] A verificar modelo local...")
+        model = probe_ollama(config["ollama"]["model"])
+        print(f"[OLLAMA] {model['model']} disponível com visão.")
+
+        replay_active = obs.get_replay_buffer_status()
+        if auto_save and not replay_active:
+            try:
+                obs.start_replay_buffer()
+                started_replay_here = True
+                print("[OBS] Replay Buffer iniciado por este observador.")
+            except Exception as exc:
+                raise RuntimeError(
+                    "Não foi possível iniciar o Replay Buffer. Ativa-o em OBS > "
+                    "Definições > Saída > Replay Buffer e volta a executar. "
+                    f"Detalhe: {exc}"
+                ) from exc
+        elif replay_active:
+            print("[OBS] Replay Buffer já estava ativo.")
+        elif not auto_save:
+            print("[OBS] Replay Buffer não é necessário no modo de observação.")
+
+        temp_dir = Path(tempfile.mkdtemp(prefix="dmghost-observer-"))
+        temp_image = temp_dir / "current-frame.jpg"
+        print(
+            f"\nA observar a cada {interval:.2f}s. "
+            "A IA só é chamada quando o OCR encontra texto HUD relevante.\n",
+            flush=True,
+        )
+
+        while True:
+            loop_started = time.monotonic()
+            now_utc = utc_now()
+            image_data, ocr_text, image_size = capture_ocr(
+                obs, worker, source_name, config["capture"], temp_image
+            )
+            frame_history.append(image_data)
+            signals = detect_hud_signals(ocr_text)
+            now = time.monotonic()
+
+            if signals:
+                signature = "|".join(sorted(signals)) + ":" + normalize_hud_text(ocr_text)[:120]
+                if not (
+                    signature == last_candidate_signature
+                    and now - last_candidate_at < 5.0
+                ):
+                    if active_candidate is None:
+                        active_candidate = {
+                            "event_id": "EVT-" + uuid.uuid4().hex[:10].upper(),
+                            "observed_at": now_utc,
+                            "elapsed_seconds": now - next_tick,
+                            "first_seen_monotonic": now,
+                            "last_seen_monotonic": now,
+                            "signals": list(signals),
+                            "ocr_text": ocr_text,
+                            "images": list(frame_history),
+                        }
+                    else:
+                        active_candidate["last_seen_monotonic"] = now
+                        active_candidate["signals"] = sorted(
+                            set(active_candidate["signals"]).union(signals)
+                        )
+                        active_candidate["ocr_text"] = (
+                            active_candidate["ocr_text"] + "\n" + ocr_text
+                        )[-3000:]
+                        active_candidate["images"] = list(frame_history)
+                    last_candidate_signature = signature
+                    last_candidate_at = now
+            elif (
+                active_candidate is not None
+                and now - active_candidate["last_seen_monotonic"]
+                >= float(config["analysis"]["candidate_group_gap_seconds"])
+            ):
+                candidate = active_candidate
+                active_candidate = None
+                candidate["elapsed_seconds"] = max(
+                    0.0, now - candidate["first_seen_monotonic"]
+                )
+                safe_name = candidate["event_id"] + ".jpg"
+                candidate_image_path = run_dir / "candidate-frames" / safe_name
+                candidate_image_path.write_bytes(candidate["images"][-1])
+                candidate["image_path"] = str(candidate_image_path)
+                finalize_candidate(
+                    candidate,
+                    executor,
+                    config,
+                    pending,
+                    int(config["analysis"]["max_pending_qwen"]),
+                    run_dir,
+                )
+
+            finished: list[tuple[Future[dict[str, Any]], dict[str, Any]]] = [
+                pair for pair in pending if pair[0].done()
+            ]
+            for future, candidate in finished:
+                pending.remove((future, candidate))
+                qwen_result: dict[str, Any] | None = None
+                error: str | None = None
+                saved_path: str | None = None
+                try:
+                    qwen_result = future.result()
+                    if auto_save and qwen_result.get("decision") == "save_clip":
+                        due = time.monotonic() + float(
+                            config["analysis"]["post_event_seconds"]
+                        )
+                        scheduled_saves.append((due, candidate, qwen_result))
+                except Exception as exc:
+                    error = str(exc)
+                log_candidate_result(
+                    run_dir, candidate, qwen_result, error, auto_save, saved_path
+                )
+
+            due_saves = [item for item in scheduled_saves if item[0] <= now]
+            for item in due_saves:
+                scheduled_saves.remove(item)
+                if now - last_saved_at < float(config["analysis"]["minimum_save_gap_seconds"]):
+                    write_jsonl(run_dir / "events.jsonl", {
+                        "event_id": item[1]["event_id"],
+                        "decision": "save_clip",
+                        "clip_saved": False,
+                        "qwen_error": "Replay omitido pelo intervalo mínimo entre clips.",
+                        "visual_confirmation": False,
+                        "kill_confirmed": False,
+                    })
+                    print("[OBS] Replay omitido: intervalo mínimo entre clips.", flush=True)
+                    continue
+                try:
+                    if not obs.get_replay_buffer_status():
+                        obs.start_replay_buffer()
+                        started_replay_here = True
+                    path = obs.save_replay_buffer()
+                    last_saved_at = now
+                    write_jsonl(run_dir / "events.jsonl", {
+                        "event_id": item[1]["event_id"],
+                        "decision": "save_clip",
+                        "clip_saved": bool(path),
+                        "saved_replay_path": path,
+                        "visual_confirmation": False,
+                        "kill_confirmed": False,
+                    })
+                    print(f"[CLIP GUARDADO] {path or '(caminho não devolvido pelo OBS)'}")
+                except Exception as exc:
+                    print(f"[ERRO OBS] Não foi possível guardar replay: {exc}", flush=True)
+
+            elapsed = time.monotonic() - loop_started
+            sleep_for = max(0.0, interval - elapsed)
+            if sleep_for:
+                time.sleep(sleep_for)
+            next_tick = time.monotonic()
+
+    except KeyboardInterrupt:
+        stop_reason = "interrupted_by_user"
+        print("\nA terminar observador...")
+    finally:
+        if active_candidate is not None:
+            try:
+                active_candidate["image_path"] = str(
+                    run_dir / "candidate-frames" / (active_candidate["event_id"] + ".jpg")
+                )
+                Path(active_candidate["image_path"]).write_bytes(active_candidate["images"][-1])
+                finalize_candidate(
+                    active_candidate,
+                    executor,
+                    config,
+                    pending,
+                    int(config["analysis"]["max_pending_qwen"]),
+                    run_dir,
+                )
+            except Exception as exc:
+                print(f"[AVISO] Último candidato não foi colocado na fila Qwen: {exc}")
+        # Allow already submitted local Qwen analyses to finish and log their decisions.
+        for future, candidate in pending:
+            try:
+                result = future.result(timeout=float(config["ollama"]["timeout_seconds"]) + 5)
+                log_candidate_result(run_dir, candidate, result, None, auto_save)
+            except Exception as exc:
+                log_candidate_result(run_dir, candidate, None, str(exc), auto_save)
+        executor.shutdown(wait=True, cancel_futures=True)
+        if worker is not None:
+            worker.close()
+        if started_replay_here:
+            try:
+                obs.stop_replay_buffer()
+                print("[OBS] Replay Buffer parado (tinha sido iniciado por este observador).")
+            except Exception as exc:
+                print(f"[AVISO] Não consegui parar o Replay Buffer: {exc}")
+        obs.close()
+        write_jsonl(run_dir / "session.jsonl", {
+            "ended_at": utc_now(),
+            "stop_reason": stop_reason,
+            "auto_save": auto_save,
+            "obs_source": source_name,
+            "model": config["ollama"]["model"],
+        })
+        print(f"Registos da sessão: {run_dir}")
+
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Observador local de Warzone com OBS WebSocket, Windows OCR e Qwen-VL."
+    )
+    parser.add_argument("command", choices=("configure", "list-sources", "doctor", "run"))
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
+    parser.add_argument("--auto-save", action="store_true")
+    args = parser.parse_args()
+    try:
+        if args.command == "configure":
+            configure(args.config.expanduser())
+            return 0
+        password = getpass.getpass("Palavra-passe OBS WebSocket (não será guardada): ")
+        if args.command == "list-sources":
+            list_sources(args.config.expanduser(), password)
+            return 0
+        if args.command == "doctor":
+            return doctor(args.config.expanduser(), password)
+        if args.command == "run":
+            auto_save = args.auto_save
+            if auto_save:
+                print(
+                    "\nATENÇÃO: o OBS vai guardar automaticamente replays quando "
+                    "o Qwen aprovar um candidato."
+                )
+                confirmation = input("Escreve GUARDAR para ativar: ").strip()
+                if confirmation != "GUARDAR":
+                    print("Modo de observação mantido; não serão guardados clips.")
+                    auto_save = False
+            return run_observer(args.config.expanduser(), password, auto_save)
+    except Exception as exc:
+        print(f"ERRO: {exc}", file=sys.stderr)
+        return 1
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
