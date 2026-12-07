@@ -434,6 +434,7 @@ def log_candidate_result(
         "visual_confirmation": False,
         "kill_confirmed": False,
         "candidate_image": str(image_path) if image_path else None,
+        "candidate_images": candidate.get("image_paths", []),
         "auto_save_enabled": auto_save,
     }
     write_jsonl(run_dir / "events.jsonl", record)
@@ -449,6 +450,25 @@ def log_candidate_result(
         print(f"[CLIP GUARDADO] {saved_path}", flush=True)
     elif auto_save and isinstance(qwen_result, dict) and qwen_result.get("decision") == "save_clip":
         print("[AVISO] O Qwen aprovou, mas o OBS não devolveu o caminho do replay.", flush=True)
+
+
+def persist_candidate_images(candidate: dict[str, Any], run_dir: Path) -> None:
+    """Persist every screenshot passed to Qwen so decisions remain auditable."""
+    event_id = str(candidate["event_id"])
+    paths: list[str] = []
+    images = candidate.get("images")
+    if not isinstance(images, list) or not images:
+        raise ValueError(f"O candidato {event_id} não contém imagens.")
+    for index, image_data in enumerate(images[-3:], start=1):
+        if not isinstance(image_data, bytes) or not image_data:
+            continue
+        path = run_dir / "candidate-frames" / f"{event_id}-{index}.jpg"
+        path.write_bytes(image_data)
+        paths.append(str(path))
+    if not paths:
+        raise ValueError(f"Não foi possível guardar imagens do candidato {event_id}.")
+    candidate["image_paths"] = paths
+    candidate["image_path"] = paths[-1]
 
 
 def finalize_candidate(
@@ -695,11 +715,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     candidate["elapsed_seconds"] = max(
                         0.0, candidate["last_seen_monotonic"] - candidate["first_seen_monotonic"]
                     )
-                    candidate_image_path = (
-                        run_dir / "candidate-frames" / (candidate["event_id"] + ".jpg")
-                    )
-                    candidate_image_path.write_bytes(candidate["images"][-1])
-                    candidate["image_path"] = str(candidate_image_path)
+                    persist_candidate_images(candidate, run_dir)
                     finalize_candidate(
                         candidate, executor, config, pending,
                         int(config["analysis"]["max_pending_qwen"]), run_dir
@@ -737,10 +753,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 candidate["elapsed_seconds"] = max(
                     0.0, candidate["last_seen_monotonic"] - candidate["first_seen_monotonic"]
                 )
-                safe_name = candidate["event_id"] + ".jpg"
-                candidate_image_path = run_dir / "candidate-frames" / safe_name
-                candidate_image_path.write_bytes(candidate["images"][-1])
-                candidate["image_path"] = str(candidate_image_path)
+                persist_candidate_images(candidate, run_dir)
                 finalize_candidate(
                     candidate,
                     executor,
@@ -818,10 +831,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
     finally:
         if active_candidate is not None:
             try:
-                active_candidate["image_path"] = str(
-                    run_dir / "candidate-frames" / (active_candidate["event_id"] + ".jpg")
-                )
-                Path(active_candidate["image_path"]).write_bytes(active_candidate["images"][-1])
+                persist_candidate_images(active_candidate, run_dir)
                 finalize_candidate(
                     active_candidate,
                     executor,
@@ -837,8 +847,57 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             try:
                 result = future.result(timeout=float(config["ollama"]["timeout_seconds"]) + 5)
                 log_candidate_result(run_dir, candidate, result, None, auto_save)
+                if auto_save and result.get("decision") == "save_clip":
+                    scheduled_saves.append((
+                        time.monotonic() + float(config["analysis"]["post_event_seconds"]),
+                        candidate,
+                        result,
+                    ))
             except Exception as exc:
                 log_candidate_result(run_dir, candidate, None, str(exc), auto_save)
+
+        # Do not silently drop Qwen-approved clips when Ctrl+C arrives while
+        # analysis or the post-event delay is still pending.
+        for due_at, candidate, qwen_result in scheduled_saves:
+            delay = max(0.0, due_at - time.monotonic())
+            if delay:
+                time.sleep(delay)
+            current = time.monotonic()
+            if current - last_saved_at < float(config["analysis"]["minimum_save_gap_seconds"]):
+                write_jsonl(run_dir / "events.jsonl", {
+                    "event_id": candidate["event_id"],
+                    "decision": "save_clip",
+                    "clip_saved": False,
+                    "qwen_error": "Replay omitido pelo intervalo mínimo entre clips durante o encerramento.",
+                    "visual_confirmation": False,
+                    "kill_confirmed": False,
+                })
+                continue
+            try:
+                if not obs.get_replay_buffer_status():
+                    obs.start_replay_buffer()
+                    started_replay_here = True
+                saved_path = obs.save_replay_buffer()
+                last_saved_at = time.monotonic()
+                write_jsonl(run_dir / "events.jsonl", {
+                    "event_id": candidate["event_id"],
+                    "decision": "save_clip",
+                    "clip_saved": bool(saved_path),
+                    "saved_replay_path": saved_path,
+                    "visual_confirmation": False,
+                    "kill_confirmed": False,
+                    "saved_during_shutdown": True,
+                })
+                print(f"[CLIP GUARDADO NO ENCERRAMENTO] {saved_path or '(caminho não devolvido pelo OBS)'}")
+            except Exception as exc:
+                write_jsonl(run_dir / "events.jsonl", {
+                    "event_id": candidate["event_id"],
+                    "decision": "save_clip",
+                    "clip_saved": False,
+                    "qwen_error": f"Falha ao guardar replay no encerramento: {exc}",
+                    "visual_confirmation": False,
+                    "kill_confirmed": False,
+                })
         executor.shutdown(wait=True, cancel_futures=True)
         if worker is not None:
             worker.close()
