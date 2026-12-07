@@ -7,9 +7,9 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
-import threading
 import time
 import uuid
 from collections import deque
@@ -602,6 +602,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
     scheduled_saves: list[tuple[float, dict[str, Any], dict[str, Any]]] = []
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="qwen-review")
     frame_history: deque[bytes] = deque(maxlen=3)
+    temp_dir: Path | None = None
     interval = float(config["capture"]["interval_seconds"])
     next_tick = time.monotonic()
     stop_reason = "normal"
@@ -811,6 +812,9 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
     except KeyboardInterrupt:
         stop_reason = "interrupted_by_user"
         print("\nA terminar observador...")
+    except Exception:
+        stop_reason = "error"
+        raise
     finally:
         if active_candidate is not None:
             try:
@@ -845,6 +849,11 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             except Exception as exc:
                 print(f"[AVISO] Não consegui parar o Replay Buffer: {exc}")
         obs.close()
+        if temp_dir is not None:
+            try:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+            except OSError:
+                pass
         write_jsonl(run_dir / "session.jsonl", {
             "ended_at": utc_now(),
             "stop_reason": stop_reason,
