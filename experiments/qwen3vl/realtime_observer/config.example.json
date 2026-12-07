@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "obs": {
+    "url": "ws://127.0.0.1:4455",
+    "source_name": "ESCOLHER_NO_CONFIGURE"
+  },
+  "ollama": {
+    "url": "http://127.0.0.1:11434",
+    "model": "qwen3-vl:4b-instruct",
+    "timeout_seconds": 35
+  },
+  "capture": {
+    "interval_seconds": 0.5,
+    "image_width": 1600,
+    "image_height": 900,
+    "image_quality": 82
+  },
+  "analysis": {
+    "candidate_group_gap_seconds": 2.5,
+    "post_event_seconds": 2,
+    "minimum_save_gap_seconds": 12,
+    "max_pending_qwen": 2,
+    "num_ctx": 4096,
+    "num_predict": 300
+  },
+  "storage": {
+    "directory": "%USERPROFILE%\\Videos\\DMGhostClipperObserver"
+  }
+}
