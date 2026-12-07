@@ -31,5 +31,27 @@ jobs:
         run: python -m pip install -r experiments/qwen3vl/realtime_observer/requirements.txt
       - name: Compile Python
         run: python -m py_compile experiments/qwen3vl/realtime_observer/observer.py experiments/qwen3vl/realtime_observer/obs_ws.py
+      - name: Parse PowerShell scripts
+        shell: pwsh
+        run: |
+          $files = @(
+            "experiments/qwen3vl/realtime_observer/install.ps1",
+            "experiments/qwen3vl/realtime_observer/configure.ps1",
+            "experiments/qwen3vl/realtime_observer/doctor.ps1",
+            "experiments/qwen3vl/realtime_observer/start.ps1",
+            "experiments/qwen3vl/windows_ocr_worker.ps1"
+          )
+          foreach ($file in $files) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $file), [ref]$tokens, [ref]$errors
+            ) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error $_.Message }
+              throw "PowerShell parse failed: $file"
+            }
+            Write-Host "OK: $file"
+          }
       - name: Unit tests
         run: python -m unittest discover -s experiments/qwen3vl/realtime_observer -p "test_*.py" -v
