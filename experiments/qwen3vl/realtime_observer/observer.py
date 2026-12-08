@@ -577,6 +577,42 @@ def log_candidate_result(
         print("[AVISO] O Qwen aprovou, mas o OBS não devolveu o caminho do replay.", flush=True)
 
 
+def request_aitum_clip(
+    obs: ObsWebSocket,
+    candidate: dict[str, Any],
+    run_dir: Path,
+    saved_during_shutdown: bool = False,
+) -> None:
+    """Ask Aitum Vertical to save its configured Backtrack buffer."""
+    status = obs.get_aitum_status()
+    if status.get("backtrack") is not True:
+        raise RuntimeError(
+            "O Backtrack do Aitum Vertical não está ativo. "
+            "Ativa o Backtrack no painel Aitum Vertical e confirma que está a correr."
+        )
+
+    response = obs.save_aitum_backtrack()
+    record = {
+        "event_id": candidate["event_id"],
+        "decision": "save_clip",
+        # The vendor API acknowledges the save request, but does not return
+        # the final media path or a completion event.
+        "clip_saved": None,
+        "clip_save_requested": response.get("success") is True,
+        "clip_save_backend": "aitum_vertical_backtrack",
+        "saved_replay_path": None,
+        "visual_confirmation": False,
+        "kill_confirmed": False,
+        "saved_during_shutdown": saved_during_shutdown,
+    }
+    write_jsonl(run_dir / "events.jsonl", record)
+    print(
+        "[CLIP AITUM] Pedido aceite pelo Aitum Vertical. "
+        "Confirma o ficheiro na pasta Backtrack Recording Path.",
+        flush=True,
+    )
+
+
 def persist_candidate_images(candidate: dict[str, Any], run_dir: Path) -> None:
     """Persist every screenshot passed to Qwen so decisions remain auditable."""
     event_id = str(candidate["event_id"])
@@ -778,6 +814,13 @@ def doctor(config_path: Path, password: str) -> int:
                 "AVISO: Replay Buffer ainda não está ativado em OBS > Definições > "
                 "Saída > Replay Buffer. O modo de observação funciona na mesma."
             )
+        try:
+            aitum_version = obs.get_aitum_version()
+            aitum_status = obs.get_aitum_status()
+            backtrack_state = "ativo" if aitum_status.get("backtrack") is True else "inativo"
+            print(f"Aitum Vertical {aitum_version} | Backtrack {backtrack_state}")
+        except Exception as exc:
+            print(f"AVISO: Aitum Vertical não disponível via WebSocket: {exc}")
     print("\n[2/4] Windows OCR")
     ocr = probe_ocr()
     print(f"OK: {ocr.get('language')} disponível | processamento de imagem em memória OK")
@@ -807,7 +850,6 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
 
     obs = ObsWebSocket(config["obs"]["url"], password, timeout=10)
     worker: WindowsOCR | None = None
-    started_replay_here = False
     last_saved_at = 0.0
     active_candidate: dict[str, Any] | None = None
     run_started = time.monotonic()
@@ -851,32 +893,32 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
         model = probe_ollama(config["ollama"]["model"])
         print(f"[OLLAMA] {model['model']} disponível com visão.")
 
-        replay_active = False
-        if auto_save:
-            try:
-                replay_active = obs.get_replay_buffer_status()
-            except Exception as exc:
+        try:
+            aitum_version = obs.get_aitum_version()
+            aitum_status = obs.get_aitum_status()
+            backtrack_active = aitum_status.get("backtrack") is True
+            print(
+                f"[AITUM] Vertical {aitum_version} | "
+                f"Backtrack {'ativo' if backtrack_active else 'inativo'}."
+            )
+        except Exception as exc:
+            if auto_save:
                 raise RuntimeError(
-                    "O Replay Buffer não está configurado no OBS. Ativa primeiro "
-                    "OBS > Definições > Saída > Replay Buffer, define o tempo máximo "
-                    "para pelo menos 60 segundos e volta a executar. "
+                    "Não foi possível comunicar com o Aitum Vertical pelo OBS WebSocket. "
+                    "Confirma que o plugin está instalado/ativo e que o OBS WebSocket está ligado. "
                     f"Detalhe: {exc}"
                 ) from exc
-        if auto_save and not replay_active:
-            try:
-                obs.start_replay_buffer()
-                started_replay_here = True
-                print("[OBS] Replay Buffer iniciado por este observador.")
-            except Exception as exc:
-                raise RuntimeError(
-                    "Não foi possível iniciar o Replay Buffer. Ativa-o em OBS > "
-                    "Definições > Saída > Replay Buffer e volta a executar. "
-                    f"Detalhe: {exc}"
-                ) from exc
-        elif replay_active:
-            print("[OBS] Replay Buffer já estava ativo.")
-        else:
-            print("[OBS] Modo de observação: o Replay Buffer não foi consultado nem alterado.")
+            backtrack_active = False
+            print(f"[AITUM] Não detetado nesta sessão: {exc}")
+
+        if auto_save and not backtrack_active:
+            raise RuntimeError(
+                "O Aitum Vertical foi detetado, mas o Backtrack não está ativo. "
+                "Ativa o Backtrack no painel Aitum Vertical antes de usar -AutoSave. "
+                "O observador não vai iniciar nem alterar o buffer por ti."
+            )
+        if not auto_save:
+            print("[AITUM] Modo de observação: nenhum Backtrack será guardado.")
 
         print(
             f"\nA observar a cada {interval:.2f}s. "
@@ -991,22 +1033,20 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     print("[OBS] Replay omitido: intervalo mínimo entre clips.", flush=True)
                     continue
                 try:
-                    if not obs.get_replay_buffer_status():
-                        obs.start_replay_buffer()
-                        started_replay_here = True
-                    path = obs.save_replay_buffer()
+                    request_aitum_clip(obs, item[1], run_dir)
                     last_saved_at = now
+                except Exception as exc:
+                    print(f"[ERRO AITUM] Não foi possível guardar Backtrack: {exc}", flush=True)
                     write_jsonl(run_dir / "events.jsonl", {
                         "event_id": item[1]["event_id"],
                         "decision": "save_clip",
-                        "clip_saved": bool(path),
-                        "saved_replay_path": path,
+                        "clip_saved": False,
+                        "clip_save_requested": False,
+                        "clip_save_backend": "aitum_vertical_backtrack",
+                        "qwen_error": str(exc),
                         "visual_confirmation": False,
                         "kill_confirmed": False,
                     })
-                    print(f"[CLIP GUARDADO] {path or '(caminho não devolvido pelo OBS)'}")
-                except Exception as exc:
-                    print(f"[ERRO OBS] Não foi possível guardar replay: {exc}", flush=True)
 
             elapsed = time.monotonic() - loop_started
             sleep_for = max(0.0, interval - elapsed)
@@ -1066,39 +1106,23 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 })
                 continue
             try:
-                if not obs.get_replay_buffer_status():
-                    obs.start_replay_buffer()
-                    started_replay_here = True
-                saved_path = obs.save_replay_buffer()
+                request_aitum_clip(obs, candidate, run_dir, saved_during_shutdown=True)
                 last_saved_at = time.monotonic()
-                write_jsonl(run_dir / "events.jsonl", {
-                    "event_id": candidate["event_id"],
-                    "decision": "save_clip",
-                    "clip_saved": bool(saved_path),
-                    "saved_replay_path": saved_path,
-                    "visual_confirmation": False,
-                    "kill_confirmed": False,
-                    "saved_during_shutdown": True,
-                })
-                print(f"[CLIP GUARDADO NO ENCERRAMENTO] {saved_path or '(caminho não devolvido pelo OBS)'}")
             except Exception as exc:
                 write_jsonl(run_dir / "events.jsonl", {
                     "event_id": candidate["event_id"],
                     "decision": "save_clip",
                     "clip_saved": False,
-                    "qwen_error": f"Falha ao guardar replay no encerramento: {exc}",
+                    "clip_save_requested": False,
+                    "clip_save_backend": "aitum_vertical_backtrack",
+                    "qwen_error": f"Falha ao pedir Backtrack ao Aitum no encerramento: {exc}",
                     "visual_confirmation": False,
                     "kill_confirmed": False,
+                    "saved_during_shutdown": True,
                 })
         executor.shutdown(wait=True, cancel_futures=True)
         if worker is not None:
             worker.close()
-        if started_replay_here:
-            try:
-                obs.stop_replay_buffer()
-                print("[OBS] Replay Buffer parado (tinha sido iniciado por este observador).")
-            except Exception as exc:
-                print(f"[AVISO] Não consegui parar o Replay Buffer: {exc}")
         obs.close()
         write_jsonl(run_dir / "session.jsonl", {
             "ended_at": utc_now(),
