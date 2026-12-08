@@ -86,6 +86,8 @@ class AutoHighlightsTests(unittest.TestCase):
         cropped = build_video_filter(1.0, "bottom-half")
         full = build_video_filter(1.0, "full")
         self.assertIn("crop=iw:ih/2:0:ih/2", cropped)
+        self.assertIn("scale=1080:960", cropped)
+        self.assertIn("scale=1080:1920", full)
         self.assertNotIn("crop=", full)
 
     def test_qwen_uses_one_sample_every_four_seconds(self):
