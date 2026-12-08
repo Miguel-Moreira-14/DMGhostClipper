@@ -15,6 +15,8 @@ from observer import (
     request_aitum_clip,
     version_at_least,
     auto_save_enabled,
+    queue_clip_batch,
+    clip_batch_is_ready,
 )
 
 
@@ -26,6 +28,58 @@ def raw_response(payload, done_reason="stop"):
 
 
 class RealtimeObserverTests(unittest.TestCase):
+    def test_new_events_reset_ten_second_quiet_window_and_share_one_batch(self):
+        first = {
+            "event_id": "EVT-ONE",
+            "observed_at": "2026-12-08T20:00:00+00:00",
+            "signals": ["enemy_downed"],
+            "decision_source": "hud_ocr",
+            "ocr_text": "ENEMY DOWNED",
+        }
+        second = {
+            "event_id": "EVT-TWO",
+            "observed_at": "2026-12-08T20:00:07+00:00",
+            "signals": ["double_kill"],
+            "decision_source": "hud_ocr",
+            "ocr_text": "DOUBLE KILL",
+        }
+        first_result = {
+            "decision": "save_clip",
+            "category": "enemy_downed",
+            "event_summary": "Primeiro jogador derrubado.",
+        }
+        second_result = {
+            "decision": "save_clip",
+            "category": "double_kill",
+            "event_summary": "Double Kill.",
+        }
+
+        batch, merged = queue_clip_batch(None, first, first_result, 10, now=100.0)
+        self.assertFalse(merged)
+        self.assertEqual(batch["due_at"], 110.0)
+        self.assertEqual(batch["candidate"]["event_count"], 1)
+
+        batch, merged = queue_clip_batch(batch, second, second_result, 10, now=107.0)
+        self.assertTrue(merged)
+        self.assertEqual(batch["due_at"], 117.0)
+        self.assertEqual(batch["candidate"]["event_count"], 2)
+        self.assertEqual(batch["candidate"]["event_ids"], ["EVT-ONE", "EVT-TWO"])
+        self.assertEqual(
+            batch["candidate"]["signals"],
+            ["double_kill", "enemy_downed"],
+        )
+        self.assertEqual(len(batch["candidate"]["event_details"]), 2)
+
+    def test_clip_batch_waits_for_active_or_unreviewed_candidate(self):
+        batch = {
+            "due_at": 110.0,
+            "candidate": {"event_id": "EVT-ONE", "event_ids": ["EVT-ONE"]},
+        }
+        self.assertFalse(clip_batch_is_ready(batch, 110.0, True, 0))
+        self.assertFalse(clip_batch_is_ready(batch, 110.0, False, 1))
+        self.assertFalse(clip_batch_is_ready(batch, 109.9, False, 0))
+        self.assertTrue(clip_batch_is_ready(batch, 110.0, False, 0))
+
     def test_auto_save_is_default_and_observe_only_is_explicit_opt_out(self):
         self.assertTrue(auto_save_enabled(observe_only=False))
         self.assertFalse(auto_save_enabled(observe_only=True))
@@ -147,6 +201,7 @@ class RealtimeObserverTests(unittest.TestCase):
     def test_default_profile_is_low_impact(self):
         config = default_config()
         self.assertEqual(config["analysis"]["num_ctx"], 4096)
+        self.assertEqual(config["analysis"]["clip_quiet_seconds"], 10.0)
         self.assertEqual(config["analysis"]["num_predict"], 128)
         self.assertEqual(config["analysis"]["qwen_max_images"], 1)
         self.assertEqual(config["analysis"]["max_pending_qwen"], 1)
@@ -255,6 +310,7 @@ class RealtimeObserverTests(unittest.TestCase):
 
         config = default_config()
         config["obs"]["source_name"] = "Captura de monitor"
+        del config["analysis"]["clip_quiet_seconds"]
         del config["aitum"]
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "config.json"
@@ -262,6 +318,7 @@ class RealtimeObserverTests(unittest.TestCase):
             loaded = load_config(path)
         self.assertEqual(loaded["aitum"]["canvas_width"], 1080)
         self.assertEqual(loaded["aitum"]["canvas_height"], 1920)
+        self.assertEqual(loaded["analysis"]["clip_quiet_seconds"], 10.0)
 
     def test_load_config_rejects_remote_ollama(self):
         config = default_config()
