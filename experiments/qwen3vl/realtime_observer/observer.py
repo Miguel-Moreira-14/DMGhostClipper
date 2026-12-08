@@ -1181,6 +1181,11 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
     return 0
 
 
+def auto_save_enabled(observe_only: bool) -> bool:
+    """Auto-save is the normal startup mode; observation-only is explicit opt-out."""
+    return not observe_only
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Observador local de Warzone com OBS WebSocket, Windows OCR e Qwen-VL."
@@ -1207,7 +1212,7 @@ def main() -> int:
         if args.command == "doctor":
             return doctor(args.config.expanduser(), password)
         if args.command == "run":
-            auto_save = not args.observe_only
+            auto_save = auto_save_enabled(args.observe_only)
             if auto_save:
                 print(
                     "\n[AUTO-SAVE] Gravação automática ativa: os eventos aprovados "
