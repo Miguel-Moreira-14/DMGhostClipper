@@ -2,6 +2,7 @@ import json
 import unittest
 
 from observer import (
+    build_ocr_request,
     detect_hud_signals,
     normalize_hud_text,
     parse_qwen_response,
@@ -19,6 +20,19 @@ def raw_response(payload, done_reason="stop"):
 
 
 class RealtimeObserverTests(unittest.TestCase):
+    def test_ocr_request_embeds_image_bytes_without_file_path(self):
+        import base64
+
+        image = b"fake-jpeg-bytes"
+        request = build_ocr_request(image)
+        self.assertEqual(base64.b64decode(request["image_base64"]), image)
+        self.assertNotIn("path", request)
+        self.assertEqual(request["regions"][0]["name"], "full_frame")
+
+    def test_ocr_request_rejects_empty_image(self):
+        with self.assertRaises(ValueError):
+            build_ocr_request(b"")
+
     def test_enemy_killed_is_detected(self):
         self.assertIn("enemy_killed", detect_hud_signals("50 XP | ENEMY KILLED"))
 
