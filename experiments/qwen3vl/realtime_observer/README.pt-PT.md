@@ -131,11 +131,11 @@ Os caminhos são locais. As decisões são sugestões de seleção de clips, nã
 
 ## Auto Highlights — montagem local com OCR + Qwen
 
-A análise usa **Windows OCR local + Qwen3-VL local**. O OCR percorre o HUD a cada segundo e identifica sinais explícitos como `ELIMINATION`, `DOUBLE KILL`, `TRIPLE KILL`, `SQUAD WIPE`, `VICTORY`, `HEADSHOT` ou `ONE SHOT ONE KILL`. Estes sinais criam candidatos directamente; o Qwen não pode vetar uma eliminação que o OCR tenha reconhecido. `ENEMY DOWN/DOWNED` continua classificado apenas como derrube, nunca como kill confirmada.
+A análise usa **Windows OCR local + Qwen3-VL local**. O OCR percorre o HUD a cada segundo e identifica sinais explícitos como `ELIMINATION`, `2ND/3RD/4TH KILL`, `DOUBLE KILL`, `TRIPLE KILL`, `SQUAD WIPE`, `VICTORY`, `HEADSHOT` ou `ONE SHOT ONE KILL`. Estes sinais criam candidatos directamente; o Qwen não pode vetar uma eliminação que o OCR tenha reconhecido. `ENEMY DOWN/DOWNED` continua classificado apenas como derrube, nunca como kill confirmada.
 
 Para vídeos verticais com webcam na metade superior e jogo na metade inferior, o extrator recorta primeiro a metade inferior. O OCR recebe a imagem completa do jogo e uma ampliação da zona habitual das medalhas/notificações HUD, com contraste e nitidez reforçados. O Qwen recebe uma amostra visual a cada segundo, em folhas de contacto 2×2; o OCR também analisa todos os fotogramas amostrados a cada segundo. O OCR amplia ainda a zona inferior central do HUD, onde surgem as contagens `2ND KILL`, `3RD KILL` e `4TH KILL`. O relatório guarda o texto OCR de cada amostra, incluindo quando não existem sinais reconhecidos. O Qwen também pode acrescentar momentos visuais sem texto HUD, mas pode omiti-los.
 
-Os candidatos próximos são fundidos, e as janelas seleccionadas usam por defeito 6 segundos antes e 6 segundos depois do sinal. O resultado é uma montagem vertical H.264/AAC a 1080×1920 e 60 FPS. Os originais são sempre só de leitura.
+Os candidatos próximos são fundidos, e as janelas seleccionadas usam por defeito 6 segundos antes e 14 segundos depois do último sinal, para não cortar uma sequência de eliminações. O resultado é uma montagem vertical H.264/AAC a 1080×1920 e 60 FPS. Os originais são sempre só de leitura.
 
 **Limites:** ainda não associa automaticamente os horários de `events.jsonl` aos Backtracks, nem agenda a montagem para o fim de cada sessão. O relatório guarda texto OCR, sinais detectados, respostas Qwen, fotogramas e intervalos para auditoria. O reconhecimento de texto depende da legibilidade do HUD e do idioma inglês instalado; os momentos puramente visuais continuam dependentes do Qwen.
 
