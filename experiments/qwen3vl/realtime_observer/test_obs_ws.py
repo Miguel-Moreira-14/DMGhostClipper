@@ -3,11 +3,39 @@ import unittest
 from obs_ws import (
     ObsWebSocketError,
     build_authentication,
+    parse_aitum_vendor_response,
     validate_obs_url,
 )
 
 
 class ObsWebSocketTests(unittest.TestCase):
+    def test_aitum_vendor_success_response_is_unwrapped(self):
+        response = {
+            "vendorName": "aitum-vertical-canvas",
+            "requestType": "status",
+            "responseData": {
+                "success": True,
+                "backtrack": True,
+                "recording": False,
+            },
+        }
+        result = parse_aitum_vendor_response(response, "status")
+        self.assertTrue(result["backtrack"])
+
+    def test_aitum_vendor_failure_response_is_reported(self):
+        response = {
+            "responseData": {
+                "success": False,
+                "error": "No vertical canvas found",
+            },
+        }
+        with self.assertRaisesRegex(ObsWebSocketError, "No vertical canvas found"):
+            parse_aitum_vendor_response(response, "save_backtrack")
+
+    def test_aitum_vendor_missing_response_data_is_rejected(self):
+        with self.assertRaises(ObsWebSocketError):
+            parse_aitum_vendor_response({}, "status")
+
     def test_authentication_is_deterministic_and_base64(self):
         token = build_authentication("secret", "salt", "challenge")
         self.assertEqual(len(token), 44)
