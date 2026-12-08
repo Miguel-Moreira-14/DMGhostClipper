@@ -19,7 +19,7 @@ Este módulo é autónomo e não importa a aplicação de produção, não abre 
 ## Qualidade e impacto no jogo
 
 - A imagem enviada à IA é um screenshot separado da fonte OBS. Não altera a imagem apresentada no monitor nem reencoda a gravação do jogo.
-- Os screenshots de análise são temporários e os frames de candidatos são guardados apenas localmente.
+- Os screenshots de análise são enviados diretamente do Python para o Windows OCR através de memória (Base64 + stream WinRT), sem criar ficheiros temporários no disco. Os frames dos candidatos enviados ao Qwen são guardados apenas localmente para auditoria.
 - Os clips guardados são produzidos pelo Replay Buffer do OBS, usando as definições de gravação do OBS. A qualidade final depende dessas definições; o observador não consegue tornar lossless uma gravação configurada com compressão.
 - A captura inicial é 1600×900, com proporção preservada, qualidade JPEG 82 e 2 screenshots/s. Qwen só é chamado após um candidato OCR.
 - Não existem serviços cloud, upload, telemetria, proxy ou fallback externo. O Ollama é fixado em http://127.0.0.1:11434.
