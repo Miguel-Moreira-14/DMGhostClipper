@@ -53,6 +53,7 @@ class RealtimeObserverTests(unittest.TestCase):
         self.assertEqual(record["clip_save_backend"], "aitum_vertical_backtrack")
 
     def test_aitum_clip_request_refuses_inactive_backtrack(self):
+        import tempfile
         from pathlib import Path
 
         class FakeAitum:
