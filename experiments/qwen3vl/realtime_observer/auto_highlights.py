@@ -37,6 +37,7 @@ HUD_PATTERNS = {
     "double_kill": re.compile(r"\bDOUBLE\s+KILL\b", re.IGNORECASE),
     "victory": re.compile(r"\bVICTORY\b|\bWARZONE\s+WIN\b", re.IGNORECASE),
     "enemy_killed": re.compile(r"\bENEMY\s+KILLED\b", re.IGNORECASE),
+    "one_shot_one_kill": re.compile(r"\bONE\s+SHOT\s*[,;:]?\s*ONE\s+KILL\b", re.IGNORECASE),
     "elimination": re.compile(r"\bELIMINAT(?:ION|ED)\b", re.IGNORECASE),
     "headshot": re.compile(r"\bHEADSHOT\b", re.IGNORECASE),
     "enemy_downed": re.compile(r"\bENEMY\s+DOWN(?:ED)?\b", re.IGNORECASE),
@@ -44,13 +45,14 @@ HUD_PATTERNS = {
 HUD_CATEGORY = {
     "squad_wipe": "squad_wipe", "triple_kill": "triple_kill",
     "double_kill": "double_kill", "victory": "victory",
-    "enemy_killed": "elimination", "elimination": "elimination",
-    "headshot": "headshot", "enemy_downed": "enemy_downed",
+    "enemy_killed": "elimination", "one_shot_one_kill": "elimination",
+    "elimination": "elimination", "headshot": "headshot",
+    "enemy_downed": "enemy_downed",
 }
 HUD_SCORE = {
     "squad_wipe": 5, "triple_kill": 5, "victory": 5,
-    "double_kill": 4, "enemy_killed": 4, "elimination": 4,
-    "headshot": 3, "enemy_downed": 3,
+    "double_kill": 4, "enemy_killed": 4, "one_shot_one_kill": 4,
+    "elimination": 4, "headshot": 3, "enemy_downed": 3,
 }
 SCHEMA = {
     "type": "object",
@@ -69,7 +71,7 @@ SCHEMA = {
 }
 PROMPT = """És um analista de highlights de Call of Duty Warzone.
 A imagem é uma folha de contacto 2x2 do mesmo vídeo: lê as quatro células por linhas, da esquerda para a direita. Cada célula contém um ID e o tempo relativo.
-A imagem mostra a zona de jogo, recortada da metade inferior do vídeo vertical original; a webcam foi excluída para tornar o HUD e a acção maiores.
+As amostras mostram a região de jogo escolhida; no modo bottom-half, a metade superior com a webcam foi removida para tornar o HUD e a acção maiores.
 O mapa inclui texto detectado pelo Windows OCR local. Usa-o como pista e confirma, sempre que possível, que é coerente com a imagem.
 Escolhe até 3 momentos com evidência visível: ELIMINATION/ELIMINATED, DOUBLE KILL, TRIPLE KILL, SQUAD WIPE, VICTORY, HEADSHOT ou combate excepcionalmente intenso.
 Quando o HUD mostra claramente uma eliminação, não a ignores por ser uma imagem estática. Uma indicação HEADSHOT ELIMINATION é evidência de eliminação; ONE SHOT ONE KILL e LONGSHOT são indicadores de apoio.
@@ -225,7 +227,7 @@ def select_qwen_frames(frames: list[Frame], interval: float, qwen_every: float) 
 
 def build_hud_picks(
     frames: list[Frame], source: Path, duration: float, before: float, after: float,
-    audio: bool,
+    audio: bool, minimum: int = 3,
 ) -> tuple[list[Pick], list[dict[str, Any]]]:
     picks: list[Pick] = []
     detections: list[dict[str, Any]] = []
@@ -243,15 +245,19 @@ def build_hud_picks(
         if end - start < 2:
             continue
         visible_text = " ".join(frame.ocr_text.split())[:240]
+        score = HUD_SCORE[best_signal]
+        detections.append({
+            "frame_id": frame.id, "time_seconds": frame.seconds,
+            "signals": signals, "text": visible_text, "score": score,
+            "category": category, "accepted": score >= minimum,
+        })
+        if score < minimum:
+            continue
         picks.append(Pick(
-            source, frame.id, frame.seconds, category, HUD_SCORE[best_signal],
+            source, frame.id, frame.seconds, category, score,
             "Sinal de evento reconhecido no HUD pelo Windows OCR local.",
             visible_text, round(start, 3), round(end, 3), audio,
         ))
-        detections.append({
-            "frame_id": frame.id, "time_seconds": frame.seconds,
-            "signals": signals, "text": visible_text,
-        })
     return picks, detections
 
 
@@ -501,7 +507,8 @@ def analyze(
             for frame in frames:
                 frame.ocr_text = ocr.recognize(frame.path)
             hud_picks, detections = build_hud_picks(
-                frames, source, metadata["duration"], before, after, bool(metadata["audio"]),
+                frames, source, metadata["duration"], before, after,
+                bool(metadata["audio"]), minimum,
             )
             qwen_frames = select_qwen_frames(frames, interval, qwen_every)
             sheets = make_sheets(qwen_frames, video_dir / "sheets", gameplay_region)
