@@ -5,7 +5,8 @@ $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$null = [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
+$null = [Windows.Storage.Streams.InMemoryRandomAccessStream,Windows.Storage,ContentType=WindowsRuntime]
+$null = [Windows.Storage.Streams.DataWriter,Windows.Storage,ContentType=WindowsRuntime]
 $null = [Windows.Graphics.Imaging.BitmapDecoder,Windows.Foundation,ContentType=WindowsRuntime]
 $null = [Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
 $null = [Windows.Globalization.Language,Windows.Globalization,ContentType=WindowsRuntime]
@@ -49,9 +50,19 @@ while ($line = [Console]::ReadLine()) {
             }
         } else {
             if ($null -eq $engine) { throw 'Windows OCR is unavailable.' }
-            $file = Await-WinRT ([Windows.Storage.StorageFile]::GetFileFromPathAsync($request.path)) ([Windows.Storage.StorageFile])
-            $stream = Await-WinRT ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+            if (-not $request.image_base64) { throw 'OCR request is missing image_base64.' }
+            [byte[]]$imageBytes = [Convert]::FromBase64String([string]$request.image_base64)
+            if ($imageBytes.Length -eq 0) { throw 'OCR image is empty.' }
+
+            $stream = [Windows.Storage.Streams.InMemoryRandomAccessStream]::new()
+            $writer = [Windows.Storage.Streams.DataWriter]::new($stream)
             try {
+                $writer.WriteBytes($imageBytes)
+                $null = Await-WinRT ($writer.StoreAsync()) ([UInt32])
+                $null = Await-WinRT ($writer.FlushAsync()) ([bool])
+                $null = $writer.DetachStream()
+                $stream.Seek(0)
+
                 $decoder = Await-WinRT ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
                 $bitmap = Await-WinRT ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
                 try {
@@ -88,7 +99,10 @@ while ($line = [Console]::ReadLine()) {
                         height = $bitmap.PixelHeight
                     }
                 } finally { $bitmap.Dispose() }
-            } finally { $stream.Dispose() }
+            } finally {
+                $writer.Dispose()
+                $stream.Dispose()
+            }
         }
         [Console]::WriteLine(($result | ConvertTo-Json -Compress -Depth 8))
     } catch {
