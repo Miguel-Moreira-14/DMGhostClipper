@@ -177,7 +177,8 @@ class ObserverDashboard:
         left.pack(side="left", fill="x", expand=True)
         self._label(left, "DMGHOST  |  OBSERVER", 22, TEXT, "bold").pack(anchor="w")
         self._label(left, "THE HUNTER  •  WARZONE LIVE MONITOR", 9, MUTED, "bold").pack(anchor="w", pady=(3, 0))
-        self.source_caption = self._label(left, "FONTE OBS: —", 8, MUTED).pack(anchor="w", pady=(5, 0))
+        self.source_caption = self._label(left, "FONTE OBS: —", 8, MUTED)
+        self.source_caption.pack(anchor="w", pady=(5, 0))
 
         self.stop_button = tk.Button(
             header,
