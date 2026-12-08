@@ -256,6 +256,8 @@ class ObserverDashboard:
             cursor="hand2",
         )
         self.start_button.pack(fill="x")
+        dialog.update_idletasks()
+        dialog.lift()
         dialog.grab_set()
         self.password_entry.focus_set()
 
