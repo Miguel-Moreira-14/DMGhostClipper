@@ -80,7 +80,23 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\r
 
 O diagnóstico verifica ligação WebSocket, fonte OBS e screenshot, Windows OCR e idioma inglês, Ollama e capacidade vision do modelo Qwen, pasta local para registos e, quando disponível, versão do Aitum Vertical e estado do Backtrack na resolução configurada.
 
-## Arranque normal — gravação automática
+## Painel visual — arranque recomendado
+
+Depois de instalar e configurar o Observer uma vez, abre o ficheiro `INICIAR_DMGHOST_OBSERVER.bat` que está na raiz do projeto.
+
+1. Abre uma janela própria para introduzir a palavra-passe OBS WebSocket.
+2. A palavra-passe é enviada diretamente ao processo local e não é guardada em ficheiro nem nos logs.
+3. Depois de o OBS, OCR, Ollama e Aitum estarem validados, a janela de password fecha e aparece o painel principal.
+4. O painel mostra o estado do Observer, Backtrack, gravação vertical Aitum, número de pedidos de clips aceites, contagem decrescente de 10 segundos e cartões coloridos para eventos detetados.
+5. O botão **PARAR OBSERVER** termina a sessão de forma controlada e envia o lote pendente uma única vez.
+
+A luz **Gravação** representa o estado de gravação da canvas vertical do Aitum. A luz **Backtrack** representa o buffer de Backtrack. O contador **Clips** conta pedidos aceites pela API do Aitum; a API não confirma o fim da escrita do MP4 nem devolve o caminho final.
+
+A duração do Backtrack continua a ser configurada diretamente nas definições do Aitum. O Observer não altera essa definição; mantém a configuração de 60 segundos já definida no Aitum.
+
+Se o painel indicar erro de autenticação, introduz novamente a palavra-passe WebSocket. Se indicar Backtrack vermelho, confirma no Aitum que o Backtrack está ativo.
+
+## Arranque por consola — alternativa
 
 Executa:
 
