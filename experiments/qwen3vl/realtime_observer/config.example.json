@@ -21,8 +21,7 @@
   },
   "analysis": {
     "candidate_group_gap_seconds": 2.5,
-    "post_event_seconds": 2,
-    "minimum_save_gap_seconds": 12,
+    "clip_quiet_seconds": 10,
     "max_pending_qwen": 1,
     "num_ctx": 4096,
     "num_predict": 128,
