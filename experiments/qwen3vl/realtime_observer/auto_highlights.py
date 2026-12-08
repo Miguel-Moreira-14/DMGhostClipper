@@ -591,7 +591,7 @@ def serialize(p: Pick) -> dict[str, Any]:
 def analyze(
     input_dir: Path, output_dir: Path, model: str, interval: float, before: float,
     after: float, minimum: int, maximum: int, timeout: int,
-    names: list[str] | None = None, qwen_every: float = 1.0,
+    names: list[str] | None = None, qwen_every: float = 2.0,
     gameplay_region: str = "bottom-half",
 ) -> dict[str, Any]:
     ffmpeg, ffprobe = tools()
@@ -745,7 +745,7 @@ def main() -> int:
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--interval", type=float, default=1.0,
                         help="Intervalo de análise Windows OCR (segundos).")
-    parser.add_argument("--qwen-every-seconds", type=float, default=1.0,
+    parser.add_argument("--qwen-every-seconds", type=float, default=2.0,
                         help="Envia ao Qwen uma amostra a cada N segundos.")
     parser.add_argument("--gameplay-region", choices=("bottom-half", "full"), default="bottom-half",
                         help="Usa a metade inferior (gameplay) ou o fotograma completo.")
