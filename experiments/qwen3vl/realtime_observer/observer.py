@@ -306,6 +306,8 @@ def probe_ocr() -> dict[str, Any]:
     worker = WindowsOCR("en-US")
     try:
         result = worker.request({"probe": True}, timeout=15)
+        test_ocr_image_processing(worker)
+        result["image_processing_test"] = "passed"
     finally:
         worker.close()
     if not result.get("available"):
@@ -386,6 +388,19 @@ def build_ocr_request(image_data: bytes) -> dict[str, Any]:
         "regions": [{"name": "full_frame", "x": 0, "y": 0, "w": 1, "h": 1}],
         "details": False,
     }
+
+
+def test_ocr_image_processing(worker: WindowsOCR) -> dict[str, Any]:
+    """Exercise the complete in-memory image path before a live session starts."""
+    from io import BytesIO
+
+    buffer = BytesIO()
+    with Image.new("RGB", (320, 180), color="white") as sample:
+        sample.save(buffer, format="JPEG")
+    result = worker.request(build_ocr_request(buffer.getvalue()), timeout=20)
+    if not isinstance(result.get("regions"), list):
+        raise RuntimeError("Windows OCR não devolveu a lista de regiões esperada.")
+    return result
 
 
 def capture_ocr(
@@ -600,7 +615,7 @@ def doctor(config_path: Path, password: str) -> int:
             )
     print("\n[2/4] Windows OCR")
     ocr = probe_ocr()
-    print(f"OK: {ocr.get('language')} disponível")
+    print(f"OK: {ocr.get('language')} disponível | processamento de imagem em memória OK")
     print("\n[3/4] Ollama e modelo de visão")
     model = probe_ollama(config["ollama"]["model"])
     print(f"OK: Ollama {model['version']} | {model['model']} | visão")
@@ -664,6 +679,8 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             and not any(x.startswith("en-") for x in available_languages)
         ):
             raise RuntimeError("O Windows OCR inglês não está disponível.")
+        test_ocr_image_processing(worker)
+        print("[OCR] Teste de imagem em memória concluído.")
 
         print("[OLLAMA] A verificar modelo local...")
         model = probe_ollama(config["ollama"]["model"])
