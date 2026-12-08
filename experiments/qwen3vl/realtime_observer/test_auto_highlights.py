@@ -3,7 +3,7 @@ from pathlib import Path
 
 from auto_highlights import (
     Frame, Pick, build_hud_picks, build_video_filter, detect_hud_signals,
-    merge_overlaps, select_qwen_frames, validate,
+    detected_kill_count, merge_overlaps, select_qwen_frames, validate,
 )
 
 
@@ -110,6 +110,47 @@ class AutoHighlightsTests(unittest.TestCase):
     def test_qwen_interval_must_be_a_multiple_of_ocr_interval(self):
         with self.assertRaises(ValueError):
             select_qwen_frames(self.frames, 2.0, 3.0)
+
+    def test_detects_ordinal_kill_count(self):
+        self.assertIn("ordinal_kill", detect_hud_signals("470 XP ENEMY DOWNED 4TH KILL"))
+        self.assertEqual(detected_kill_count("2ND KILL 3RD KILL 4TH KILL"), 4)
+
+    def test_fourth_kill_creates_candidate_with_extended_postroll(self):
+        frame = Frame(
+            "F0046", 45.0, Path("f46.jpg"),
+            "470 XP ENEMY DOWNED SENT TO GULAG 4TH KILL",
+        )
+        picks, detections = build_hud_picks(
+            [frame], self.source, 56.768, 6.0, 14.0, True
+        )
+        self.assertEqual(len(picks), 1)
+        self.assertEqual(picks[0].category, "elimination")
+        self.assertEqual(picks[0].score, 5)
+        self.assertEqual(picks[0].start, 39.0)
+        self.assertEqual(picks[0].end, 56.768)
+        self.assertEqual(detections[0]["kill_count"], 4)
+
+    def test_qwen_cannot_promote_enemy_downed_to_confirmed_elimination(self):
+        data = {"highlights": [{
+            "frame_id": "F0002", "category": "elimination", "score": 5,
+            "reason": "ENEMY DOWNED indica uma eliminação confirmada.",
+            "visible_evidence": "ENEMY DOWNED, 50 XP, HUD de eliminação."
+        }]}
+        picks = validate(data, self.frames, self.source, 58, 6, 14, 3, True)
+        self.assertEqual(len(picks), 1)
+        self.assertEqual(picks[0].category, "enemy_downed")
+        self.assertEqual(picks[0].score, 3)
+        self.assertEqual(picks[0].reason, "Derrube observado; eliminação não confirmada.")
+
+    def test_explicit_ordinal_kill_is_kept_as_confirmed_elimination(self):
+        data = {"highlights": [{
+            "frame_id": "F0002", "category": "elimination", "score": 5,
+            "reason": "Quarta eliminação.",
+            "visible_evidence": "4TH KILL, SENT TO GULAG."
+        }]}
+        picks = validate(data, self.frames, self.source, 58, 6, 14, 3, True)
+        self.assertEqual(len(picks), 1)
+        self.assertEqual(picks[0].category, "elimination")
 
     def test_merge_overlapping_picks_and_keep_highest_priority(self):
         first = Pick(self.source, "F0002", 10, "elimination", 3, "Kill", "HUD", 4, 16, True)
