@@ -3,7 +3,7 @@ from pathlib import Path
 
 from auto_highlights import (
     Frame, Pick, build_hud_picks, build_video_filter, detect_hud_signals,
-    detected_kill_count, merge_overlaps, select_qwen_frames, validate,
+    detected_kill_count, hud_focus_box, merge_overlaps, select_qwen_frames, validate,
 )
 
 
@@ -110,6 +110,13 @@ class AutoHighlightsTests(unittest.TestCase):
     def test_qwen_interval_must_be_a_multiple_of_ocr_interval(self):
         with self.assertRaises(ValueError):
             select_qwen_frames(self.frames, 2.0, 3.0)
+
+    def test_hud_focus_crop_contains_lower_centre_kill_counter(self):
+        x0, y0, x1, y1 = hud_focus_box(1080, 960)
+        self.assertLessEqual(x0, 520)
+        self.assertGreaterEqual(x1, 620)
+        self.assertLessEqual(y0, 730)
+        self.assertGreaterEqual(y1, 730)
 
     def test_detects_ordinal_kill_count(self):
         self.assertIn("ordinal_kill", detect_hud_signals("470 XP ENEMY DOWNED 4TH KILL"))
