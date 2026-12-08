@@ -4,6 +4,10 @@
     "url": "ws://127.0.0.1:4455",
     "source_name": "ESCOLHER_NO_CONFIGURE"
   },
+  "aitum": {
+    "canvas_width": 1080,
+    "canvas_height": 1920
+  },
   "ollama": {
     "url": "http://127.0.0.1:11434",
     "model": "qwen3-vl:4b-instruct",
