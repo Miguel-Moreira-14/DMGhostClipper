@@ -1069,6 +1069,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
 
         emit_dashboard("DASHBOARD_READY", {
             "observer": True,
+            "source_name": source_name,
             "aitum_connected": aitum_connected,
             "backtrack": aitum_status_data.get("backtrack") is True,
             "recording": aitum_status_data.get("recording") is True,
