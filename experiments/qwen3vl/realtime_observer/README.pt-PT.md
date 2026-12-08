@@ -39,7 +39,7 @@ Este módulo é autónomo e não importa a aplicação de produção, não abre 
 - Ollama local a correr em 127.0.0.1:11434.
 - Modelo de visão qwen3-vl:4b-instruct já instalado no Ollama.
 - O idioma de reconhecimento English (United States) instalado nas funcionalidades de idioma do Windows.
-- Para gravação automática: Replay Buffer ativado nas definições do OBS.
+- Para gravação automática: Backtrack ativo no Aitum Vertical e resolução da canvas igual à definida em `aitum.canvas_width` / `aitum.canvas_height`.
 
 Não são instalados modelos nem drivers. O instalador só cria um ambiente Python isolado dentro desta pasta e instala três dependências.
 
