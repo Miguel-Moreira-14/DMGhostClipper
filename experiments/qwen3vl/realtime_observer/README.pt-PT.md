@@ -8,13 +8,13 @@ Este módulo é autónomo e não importa a aplicação de produção, não abre 
 
 1. Liga ao OBS Studio através do obs-websocket 5.x em 127.0.0.1:4455.
 2. Captura screenshots diretamente da fonte OBS escolhida (recomendado: a fonte de captura do Warzone, normalmente Game Capture).
-3. Analisa a imagem com Windows OCR inglês, localmente, duas vezes por segundo por defeito.
+3. Analisa localmente o HUD com Windows OCR em inglês.
 4. Captura a imagem para OCR a 1 imagem por segundo, em 1280×720, para reduzir a carga de captura.
 5. Sinais explícitos do HUD (ENEMY DOWNED, ENEMY KILLED, ELIMINATION, DOUBLE KILL, TRIPLE KILL, SQUAD WIPE e VICTORY) recomendam diretamente um clip; o Qwen não pode vetar estes sinais.
 6. Só chama o Qwen para candidatos ambíguos, como HEADSHOT sem uma mensagem explícita de evento. Envia-lhe uma imagem reduzida, no máximo 1280×720, e uma resposta curta.
-   - O contexto inicial é 8192 tokens. Se uma configuração antiga em 4096 for rejeitada pelo Ollama por falta de contexto, o observador repete automaticamente o pedido uma vez com 8192. Não repete erros de outro tipo.
-6. No modo automático, quando o Qwen aprova, espera o período pós-acontecimento e pede ao OBS para guardar o Replay Buffer.
-7. Regista cada candidato, a decisão, a incerteza e o caminho do replay em JSONL.
+   - O contexto inicial é 4096 tokens. Só é aumentado temporariamente para 8192 se o Ollama devolver explicitamente um erro de limite de contexto.
+7. No modo automático, quando o HUD ou o Qwen recomenda um clip, espera o período pós-acontecimento e pede ao OBS para guardar o Replay Buffer.
+8. Regista cada candidato, a decisão, a origem da decisão, a incerteza e o caminho do replay em JSONL.
 
 **Limites importantes desta primeira versão:** a deteção é acionada por texto HUD. Não promete detetar todos os momentos visuais (clutch, jogadas engraçadas ou combates sem texto). O Qwen é conservador, mas pode errar. Os sinais explícitos do HUD são tratados como eventos de clip por regra determinística; enemy_downed nunca é convertido em kill confirmada. O sistema não confirma identidade do alvo nem contagem de kills.
 
