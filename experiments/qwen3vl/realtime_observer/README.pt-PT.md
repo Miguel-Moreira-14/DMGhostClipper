@@ -129,6 +129,23 @@ Por sessão, cria uma pasta em %USERPROFILE%\Videos\DMGhostClipperObserver\ com:
 
 Os caminhos são locais. As decisões são sugestões de seleção de clips, não prova de kill.
 
+## Auto Highlights — montagem local com Qwen
+
+A primeira versão experimental analisa clips `Backtrack*.mp4` já concluídos, sem mexer nos originais. Usa FFmpeg/FFprobe para extrair uma amostra visual a cada 2 segundos, cria folhas de contacto com IDs e tempos, pede ao Qwen3-VL local para selecionar momentos e monta as janelas aceites num único MP4 vertical H.264/AAC a 1080×1920 e 60 FPS. Janelas sobrepostas do mesmo ficheiro são fundidas para reduzir repetições.
+
+**Importante:** esta versão é um ensaio visual independente. Ainda não associa automaticamente os horários de `events.jsonl` aos Backtracks e a IA pode omitir ou classificar mal momentos. O relatório guarda as respostas originais do modelo, os fotogramas e os intervalos escolhidos para auditoria. Faz primeiro uma experiência com clips reais e confirma o resultado antes de automatizares a montagem no fim de cada sessão.
+
+Requisitos adicionais: FFmpeg e FFprobe disponíveis no PATH; Ollama local com `qwen3-vl:4b-instruct` e capacidade vision. Não descarrega modelos nem usa serviços externos.
+
+A partir da raiz do projecto, executa `CRIAR_DMGHOST_HIGHLIGHTS.bat` ou:
+
+```powershell
+$python = ".\\experiments\\qwen3vl\\realtime_observer\\.venv\\Scripts\\python.exe"
+& $python ".\\experiments\\qwen3vl\\realtime_observer\\auto_highlights.py" --input-dir "D:\\OBS" --output-dir "D:\\OBS\\DMGhostHighlights"
+```
+
+Por defeito, amostra a cada 2 segundos, retém momentos com score mínimo 3, usa 6 segundos antes e depois do fotograma escolhido e limita a montagem a 10 momentos. Podes aumentar a exigência para score 4 com `--minimum-score 4`, ou analisar um único ficheiro com `--file "Backtrack nome.mp4"`. Os resultados ficam em `D:\\OBS\\DMGhostHighlights`: um MP4 final, uma pasta `analysis-...` com folhas de contacto, logs e `report.json`. Os ficheiros fonte nunca são movidos, renomeados nem apagados.
+
 ## Feedback / aprendizagem
 
 A primeira versão guarda um rasto de evidências e decisões, mas **não altera automaticamente os pesos do Qwen**. O passo de aprendizagem seguinte será recolher classificações humanas (bom clip, clip inútil, leitura errada, derrube e não eliminação) e usar esse conjunto local para ajustar regras ou treinar um detetor especializado. Não vamos chamar "aprendizagem" a um simples prompt ou a uma falsa contagem de precisão.
