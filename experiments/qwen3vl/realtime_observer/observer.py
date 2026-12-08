@@ -84,6 +84,12 @@ Regras obrigatórias:
 Responde exclusivamente no JSON exigido, em português de Portugal."""
 
 
+def version_at_least(version: str, minimum: tuple[int, int, int]) -> bool:
+    numbers = [int(item) for item in re.findall(r"\\d+", version or "")]
+    padded = (numbers + [0, 0, 0])[:3]
+    return tuple(padded) >= minimum
+
+
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -819,6 +825,8 @@ def doctor(config_path: Path, password: str) -> int:
             aitum_status = obs.get_aitum_status()
             backtrack_state = "ativo" if aitum_status.get("backtrack") is True else "inativo"
             print(f"Aitum Vertical {aitum_version} | Backtrack {backtrack_state}")
+            if not version_at_least(aitum_version, (1, 6, 7)):
+                print("AVISO: para OBS 33, atualiza o Aitum Vertical para 1.6.7 ou superior (correção de Backtrack).")
         except Exception as exc:
             print(f"AVISO: Aitum Vertical não disponível via WebSocket: {exc}")
     print("\n[2/4] Windows OCR")
@@ -901,6 +909,8 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 f"[AITUM] Vertical {aitum_version} | "
                 f"Backtrack {'ativo' if backtrack_active else 'inativo'}."
             )
+            if not version_at_least(aitum_version, (1, 6, 7)):
+                print("[AVISO AITUM] Aitum < 1.6.7: atualiza o plugin para OBS 33 antes de testar guardados.")
         except Exception as exc:
             if auto_save:
                 raise RuntimeError(
