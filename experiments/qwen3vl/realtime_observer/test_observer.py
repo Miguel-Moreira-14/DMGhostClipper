@@ -6,6 +6,7 @@ from observer import (
     detect_hud_signals,
     normalize_hud_text,
     parse_qwen_response,
+    should_retry_with_larger_context,
     default_config,
     load_config,
     persist_candidate_images,
@@ -20,6 +21,20 @@ def raw_response(payload, done_reason="stop"):
 
 
 class RealtimeObserverTests(unittest.TestCase):
+    def test_default_context_is_8192(self):
+        self.assertEqual(default_config()["analysis"]["num_ctx"], 8192)
+
+    def test_context_limit_error_triggers_single_larger_context_retry(self):
+        detail = "request (5798 tokens) exceeds the available context size (4096 tokens)"
+        self.assertTrue(should_retry_with_larger_context(400, detail, 4096, 8192))
+
+    def test_unrelated_ollama_error_does_not_trigger_context_retry(self):
+        self.assertFalse(should_retry_with_larger_context(400, "invalid format", 4096, 8192))
+
+    def test_context_error_does_not_retry_when_already_at_8192(self):
+        detail = "request (9000 tokens) exceeds the available context size (8192 tokens)"
+        self.assertFalse(should_retry_with_larger_context(400, detail, 8192, 8192))
+
     def test_ocr_request_embeds_image_bytes_without_file_path(self):
         import base64
 
