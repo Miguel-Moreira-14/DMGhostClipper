@@ -813,13 +813,10 @@ def doctor(config_path: Path, password: str) -> int:
         print(f"OK: fonte '{source}', imagem {width}x{height}")
         try:
             replay_active = obs.get_replay_buffer_status()
-            print("Replay Buffer: ativo" if replay_active else "Replay Buffer: configurado, mas inativo")
+            print("[OBS NORMAL] Replay Buffer: ativo" if replay_active else "[OBS NORMAL] Replay Buffer: inativo (não usado para os clips Aitum)")
         except Exception:
             replay_active = False
-            print(
-                "AVISO: Replay Buffer ainda não está ativado em OBS > Definições > "
-                "Saída > Replay Buffer. O modo de observação funciona na mesma."
-            )
+            print("[OBS NORMAL] Replay Buffer indisponível (não é usado para os clips Aitum).")
         try:
             aitum_version = obs.get_aitum_version()
             aitum_status = obs.get_aitum_status()
