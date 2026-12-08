@@ -94,6 +94,14 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def emit_dashboard(event: str, payload: dict[str, Any]) -> None:
+    """Emit one machine-readable line for the optional Tkinter dashboard."""
+    print(
+        f"[{event}] {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}",
+        flush=True,
+    )
+
+
 def default_config() -> dict[str, Any]:
     return {
         "schema_version": 1,
@@ -810,6 +818,15 @@ def finalize_candidate(
         candidate["decision_source"] = "hud_ocr"
         completed: Future[dict[str, Any]] = Future()
         completed.set_result(hud_result)
+        emit_dashboard("DASHBOARD_EVENT", {
+            "event_id": candidate["event_id"],
+            "category": hud_result["category"],
+            "decision": hud_result["decision"],
+            "summary": hud_result["event_summary"],
+            "signals": candidate.get("signals", []),
+            "source": "HUD",
+            "observed_at": candidate.get("observed_at"),
+        })
         pending.append((completed, candidate))
         print(
             f"[HUD] {candidate['event_id']} | {hud_result['category']} | "
@@ -924,6 +941,8 @@ def doctor(config_path: Path, password: str) -> int:
         except Exception:
             replay_active = False
             print("[OBS NORMAL] Replay Buffer indisponível (não é usado para os clips Aitum).")
+        aitum_status_data: dict[str, Any] = {}
+        aitum_connected = False
         try:
             aitum_version = obs.get_aitum_version()
             aitum_width = int(config["aitum"]["canvas_width"])
@@ -969,6 +988,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
     worker: WindowsOCR | None = None
     active_candidate: dict[str, Any] | None = None
     run_started = time.monotonic()
+    stop_file = run_dir / ".dashboard-stop"
     pending: list[tuple[Future[dict[str, Any]], dict[str, Any]]] = []
     scheduled_save: dict[str, Any] | None = None
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="qwen-review")
@@ -1014,6 +1034,8 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             aitum_width = int(config["aitum"]["canvas_width"])
             aitum_height = int(config["aitum"]["canvas_height"])
             aitum_status = obs.get_aitum_status(aitum_width, aitum_height)
+            aitum_status_data = dict(aitum_status)
+            aitum_connected = aitum_status.get("success") is True
             backtrack_active = (
                 aitum_status.get("success") is True
                 and aitum_status.get("backtrack") is True
@@ -1032,6 +1054,8 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     f"Detalhe: {exc}"
                 ) from exc
             backtrack_active = False
+            aitum_status_data = {}
+            aitum_connected = False
             print(f"[AITUM] Não detetado nesta sessão: {exc}")
 
         if auto_save and not backtrack_active:
@@ -1043,6 +1067,18 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
         if not auto_save:
             print("[AITUM] Modo de observação: nenhum Backtrack será guardado.")
 
+        emit_dashboard("DASHBOARD_READY", {
+            "observer": True,
+            "aitum_connected": aitum_connected,
+            "backtrack": aitum_status_data.get("backtrack") is True,
+            "recording": aitum_status_data.get("recording") is True,
+            "streaming": aitum_status_data.get("streaming") is True,
+            "canvas_width": int(config["aitum"]["canvas_width"]),
+            "canvas_height": int(config["aitum"]["canvas_height"]),
+            "stop_file": str(stop_file),
+        })
+        last_status_poll = time.monotonic()
+
         print(
             f"\nA observar a cada {interval:.2f}s. "
             "A IA só é chamada quando o OCR encontra texto HUD relevante.\n",
@@ -1050,6 +1086,15 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
         )
 
         while True:
+            if stop_file.exists():
+                try:
+                    stop_file.unlink()
+                except OSError:
+                    pass
+                stop_reason = "stopped_from_dashboard"
+                print("[DASHBOARD] Pedido de paragem recebido.", flush=True)
+                break
+
             loop_started = time.monotonic()
             now_utc = utc_now()
             image_data, ocr_text, image_size = capture_ocr(
@@ -1130,12 +1175,30 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 saved_path: str | None = None
                 try:
                     qwen_result = future.result()
+                    if isinstance(qwen_result, dict):
+                        emit_dashboard("DASHBOARD_EVENT", {
+                            "event_id": candidate["event_id"],
+                            "category": qwen_result.get("category", "unknown"),
+                            "decision": qwen_result.get("decision", "uncertain"),
+                            "summary": qwen_result.get("event_summary", ""),
+                            "signals": candidate.get("signals", []),
+                            "source": "QWEN",
+                            "observed_at": candidate.get("observed_at"),
+                        })
                     if auto_save and qwen_result.get("decision") == "save_clip":
                         quiet_seconds = float(config["analysis"]["clip_quiet_seconds"])
                         scheduled_save, merged = queue_clip_batch(
                             scheduled_save, candidate, qwen_result, quiet_seconds
                         )
                         event_count = scheduled_save["candidate"]["event_count"]
+                        emit_dashboard("DASHBOARD_BATCH", {
+                            "event_count": event_count,
+                            "event_ids": scheduled_save["candidate"].get("event_ids", []),
+                            "remaining_seconds": max(
+                                0.0, scheduled_save["due_at"] - time.monotonic()
+                            ),
+                            "quiet_seconds": quiet_seconds,
+                        })
                         if merged:
                             print(
                                 f"[CLIP AGRUPADO] {event_count} eventos; "
@@ -1165,7 +1228,17 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 batch_candidate = batch["candidate"]
                 try:
                     request_aitum_clip(obs, batch_candidate, run_dir, config["aitum"])
+                    emit_dashboard("DASHBOARD_CLIP", {
+                        "accepted": True,
+                        "event_count": batch_candidate.get("event_count", 1),
+                        "event_ids": batch_candidate.get("event_ids", []),
+                    })
                 except Exception as exc:
+                    emit_dashboard("DASHBOARD_CLIP", {
+                        "accepted": False,
+                        "event_count": batch_candidate.get("event_count", 1),
+                        "error": str(exc),
+                    })
                     print(f"[ERRO AITUM] Não foi possível guardar Backtrack: {exc}", flush=True)
                     write_jsonl(run_dir / "events.jsonl", {
                         "event_id": batch_candidate["event_id"],
@@ -1179,6 +1252,31 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                         "visual_confirmation": False,
                         "kill_confirmed": False,
                     })
+
+            status_now = time.monotonic()
+            if status_now - last_status_poll >= 2.0:
+                try:
+                    live_status = obs.get_aitum_status(
+                        int(config["aitum"]["canvas_width"]),
+                        int(config["aitum"]["canvas_height"]),
+                    )
+                    emit_dashboard("DASHBOARD_STATUS", {
+                        "observer": True,
+                        "aitum_connected": live_status.get("success") is True,
+                        "backtrack": live_status.get("backtrack") is True,
+                        "recording": live_status.get("recording") is True,
+                        "streaming": live_status.get("streaming") is True,
+                    })
+                except Exception as status_exc:
+                    emit_dashboard("DASHBOARD_STATUS", {
+                        "observer": True,
+                        "aitum_connected": False,
+                        "backtrack": False,
+                        "recording": False,
+                        "streaming": False,
+                        "error": str(status_exc),
+                    })
+                last_status_poll = time.monotonic()
 
             elapsed = time.monotonic() - loop_started
             sleep_for = max(0.0, interval - elapsed)
@@ -1258,6 +1356,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
         if worker is not None:
             worker.close()
         obs.close()
+        emit_dashboard("DASHBOARD_STOPPED", {"stop_reason": stop_reason})
         write_jsonl(run_dir / "session.jsonl", {
             "ended_at": utc_now(),
             "stop_reason": stop_reason,
@@ -1281,6 +1380,7 @@ def main() -> int:
     )
     parser.add_argument("command", choices=("configure", "list-sources", "doctor", "run"))
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
+    parser.add_argument("--password-stdin", action="store_true", help=argparse.SUPPRESS)
     mode = parser.add_mutually_exclusive_group()
     # --auto-save is retained for compatibility; saving is now the default.
     mode.add_argument("--auto-save", action="store_true", help=argparse.SUPPRESS)
@@ -1294,7 +1394,12 @@ def main() -> int:
         if args.command == "configure":
             configure(args.config.expanduser())
             return 0
-        password = getpass.getpass("Palavra-passe OBS WebSocket (não será guardada): ")
+        if args.password_stdin:
+            password = sys.stdin.readline().rstrip("\r\n")
+            if not password:
+                raise RuntimeError("Não foi recebida a palavra-passe OBS pelo canal privado.")
+        else:
+            password = getpass.getpass("Palavra-passe OBS WebSocket (não será guardada): ")
         if args.command == "list-sources":
             list_sources(args.config.expanduser(), password)
             return 0
