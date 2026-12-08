@@ -216,7 +216,8 @@ class ObserverDashboard:
         dialog.configure(bg=PANEL)
         dialog.resizable(False, False)
         dialog.geometry("440x280")
-        dialog.transient(self.root)
+        # The main root stays withdrawn until OBS is ready. On Windows,
+        # making this dialog transient for a withdrawn owner can hide it.
         dialog.protocol("WM_DELETE_WINDOW", self.close)
 
         body = tk.Frame(dialog, bg=PANEL, padx=28, pady=24)
