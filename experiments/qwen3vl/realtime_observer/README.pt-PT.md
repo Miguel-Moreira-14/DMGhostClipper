@@ -60,7 +60,7 @@ O script cria experiments/qwen3vl/realtime_observer/.venv, instala as dependênc
 2. Em Tools / Ferramentas → WebSocket Server Settings, ativar o servidor WebSocket.
 3. Manter a porta local 4455 (por defeito) e definir uma palavra-passe.
 4. Na lista de fontes OBS, confirmar que existe uma fonte direta de captura do Warzone (normalmente Game Capture). Evitar escolher a cena inteira com webcam, alertas ou overlays.
-5. No Aitum Vertical → Settings → General, confirma a resolução da canvas (por defeito 1080×1920). No Aitum Vertical → Settings → Backtrack, ativa o Backtrack, define a duração (por exemplo, 30 segundos) e confirma a Backtrack Recording Path. O observador não altera nem inicia/paralisa o buffer do Aitum.
+5. No Aitum Vertical → Settings → General, confirma a resolução da canvas (por defeito 1080×1920). No Aitum Vertical → Settings → Backtrack, ativa o Backtrack, define a duração em 60 segundos e confirma a Backtrack Recording Path. O observador não altera nem inicia/paralisa o buffer do Aitum.
 
 ## Configurar a fonte do jogo
 
@@ -92,7 +92,7 @@ Depois de instalar e configurar o Observer uma vez, abre o ficheiro `INICIAR_DMG
 
 A luz **Gravação** representa o estado de gravação da canvas vertical do Aitum. A luz **Backtrack** representa o buffer de Backtrack. O contador **Clips** conta pedidos aceites pela API do Aitum; a API não confirma o fim da escrita do MP4 nem devolve o caminho final.
 
-A duração do Backtrack continua a ser configurada diretamente nas definições do Aitum. O Observer não altera essa definição; mantém a configuração de 60 segundos já definida no Aitum.
+A duração do Backtrack continua a ser configurada diretamente nas definições do Aitum. Mantém 60 segundos, como definido para esta instalação. O Observer não altera essa definição. Nota técnica: a API de estado do Aitum devolve se o Backtrack está ativo, mas não devolve a duração configurada; por isso, o painel indica a duração esperada de 60 segundos, que deve ser confirmada manualmente nas definições do Aitum.
 
 Se o painel indicar erro de autenticação, introduz novamente a palavra-passe WebSocket. Se indicar Backtrack vermelho, confirma no Aitum que o Backtrack está ativo.
 
