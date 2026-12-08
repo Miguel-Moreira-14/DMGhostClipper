@@ -131,7 +131,7 @@ Os caminhos são locais. As decisões são sugestões de seleção de clips, nã
 
 ## Auto Highlights — montagem local com OCR + Qwen
 
-A análise usa **Windows OCR local + Qwen3-VL local**. O OCR percorre o HUD a cada segundo e identifica sinais explícitos como `ELIMINATION`, `DOUBLE KILL`, `TRIPLE KILL`, `SQUAD WIPE`, `VICTORY` e `HEADSHOT` e `ONE SHOT ONE KILL`. Estes sinais criam candidatos directamente; o Qwen não pode vetar uma eliminação que o OCR tenha reconhecido. `ENEMY DOWN/DOWNED` continua classificado apenas como derrube, nunca como kill confirmada.
+A análise usa **Windows OCR local + Qwen3-VL local**. O OCR percorre o HUD a cada segundo e identifica sinais explícitos como `ELIMINATION`, `DOUBLE KILL`, `TRIPLE KILL`, `SQUAD WIPE`, `VICTORY`, `HEADSHOT` ou `ONE SHOT ONE KILL`. Estes sinais criam candidatos directamente; o Qwen não pode vetar uma eliminação que o OCR tenha reconhecido. `ENEMY DOWN/DOWNED` continua classificado apenas como derrube, nunca como kill confirmada.
 
 Para vídeos verticais com webcam na metade superior e jogo na metade inferior, o extrator recorta primeiro a metade inferior. Assim, o HUD deixa de ficar reduzido pela imagem da webcam. O Qwen recebe uma amostra visual a cada 4 segundos, em folhas de contacto 2×2 com imagens maiores; o OCR continua a analisar todos os fotogramas amostrados a cada segundo. O Qwen também pode acrescentar momentos visuais sem texto HUD, mas pode omiti-los.
 
