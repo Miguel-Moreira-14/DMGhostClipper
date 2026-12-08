@@ -418,32 +418,73 @@ def make_sheets(
         output.append((path, group))
     return output
 
+def compact_retry_schema() -> dict[str, Any]:
+    """A smaller output contract used only when Qwen truncates its first reply."""
+    schema = json.loads(json.dumps(SCHEMA))
+    highlights = schema["properties"]["highlights"]
+    highlights["maxItems"] = 2
+    properties = highlights["items"]["properties"]
+    properties["reason"]["maxLength"] = 100
+    properties["visible_evidence"]["maxLength"] = 100
+    return schema
+
+
 def ask_qwen(model: str, sheet: Path, frames: list[Frame], timeout: int) -> dict[str, Any]:
-    mapping = "\n".join(
+    mapping = "\\n".join(
         f"{f.id} = {f.seconds:.3f}s | OCR local: {' '.join(f.ocr_text.split())[:180] or '(sem texto)'}"
         for f in frames
     )
-    prompt = PROMPT + "\n\nMAPA E OCR LOCAL:\n" + mapping
-    payload = {"model": model, "stream": False, "format": SCHEMA, "keep_alive": "5m",
-               "options": {"temperature": 0, "num_ctx": 4096, "num_predict": 350},
-               "messages": [{"role": "user", "content": prompt,
-                             "images": [base64.b64encode(sheet.read_bytes()).decode("ascii")]}]}
+    prompt = PROMPT + "\\n\\nMAPA E OCR LOCAL:\\n" + mapping
+    image_b64 = base64.b64encode(sheet.read_bytes()).decode("ascii")
+    attempts = [
+        (SCHEMA, prompt, 600),
+        (
+            compact_retry_schema(),
+            prompt + "\\n\\nREPETIÇÃO: devolve no máximo 2 momentos. Usa frases muito curtas, "
+                    "até 12 palavras em reason e visible_evidence. Não acrescentes explicações.",
+            900,
+        ),
+    ]
+    last_error = "Resposta Qwen inválida."
     with httpx.Client(timeout=httpx.Timeout(timeout, connect=5), trust_env=False) as client:
-        response = client.post(OLLAMA + "/api/chat", json=payload)
-    if not response.is_success:
-        try:
-            detail = response.json().get("error", response.text)
-        except ValueError:
-            detail = response.text
-        raise RuntimeError(f"Ollama HTTP {response.status_code}: {str(detail)[:2000]}")
-    raw = response.json()
-    if raw.get("done_reason") == "length":
-        raise RuntimeError("Resposta Qwen truncada; folha não aceite.")
-    content = raw.get("message", {}).get("content")
-    data = json.loads(content) if isinstance(content, str) else None
-    if not isinstance(data, dict) or set(data) != {"highlights"} or not isinstance(data["highlights"], list):
-        raise ValueError("JSON Qwen inválido.")
-    return data
+        for index, (schema, attempt_prompt, max_tokens) in enumerate(attempts):
+            payload = {
+                "model": model, "stream": False, "format": schema, "keep_alive": "5m",
+                "options": {"temperature": 0, "num_ctx": 4096, "num_predict": max_tokens},
+                "messages": [{
+                    "role": "user", "content": attempt_prompt, "images": [image_b64],
+                }],
+            }
+            response = client.post(OLLAMA + "/api/chat", json=payload)
+            if not response.is_success:
+                try:
+                    detail = response.json().get("error", response.text)
+                except ValueError:
+                    detail = response.text
+                raise RuntimeError(
+                    f"Ollama HTTP {response.status_code}: {str(detail)[:2000]}"
+                )
+            raw = response.json()
+            content = raw.get("message", {}).get("content")
+            try:
+                if raw.get("done_reason") == "length":
+                    raise ValueError("Resposta Qwen truncada por limite de tokens.")
+                data = json.loads(content) if isinstance(content, str) else None
+                if (
+                    not isinstance(data, dict) or set(data) != {"highlights"}
+                    or not isinstance(data["highlights"], list)
+                ):
+                    raise ValueError("JSON Qwen inválido.")
+                return data
+            except (ValueError, json.JSONDecodeError) as exc:
+                last_error = str(exc)
+                if index + 1 < len(attempts):
+                    print(
+                        "[QWEN] Resposta incompleta; a repetir com saída compacta "
+                        "e limite de 900 tokens.",
+                        flush=True,
+                    )
+    raise RuntimeError(f"Qwen falhou após 2 tentativas: {last_error}")
 
 CONFIRMED_KILL_EVIDENCE = re.compile(
     r"\b(?:ELIMINATION|ELIMINATED|ENEMY\s+KILLED|DOUBLE\s+KILL|TRIPLE\s+KILL|"
@@ -605,13 +646,21 @@ def analyze(
                 flush=True,
             )
             for n, (sheet, group) in enumerate(sheets, 1):
-                data = ask_qwen(model, sheet, group, timeout)
-                found = validate(
-                    data, group, source, metadata["duration"], before, after,
-                    minimum, bool(metadata["audio"]),
-                )
+                sheet_error = None
+                try:
+                    data = ask_qwen(model, sheet, group, timeout)
+                    found = validate(
+                        data, group, source, metadata["duration"], before, after,
+                        minimum, bool(metadata["audio"]),
+                    )
+                except Exception as exc:
+                    # One malformed/truncated response must not abort the
+                    # remaining sheets or any of the other Backtrack files.
+                    data = {"highlights": []}
+                    found = []
+                    sheet_error = f"{type(exc).__name__}: {str(exc)[:500]}"
                 picks.extend(found)
-                sheet_reports.append({
+                sheet_report = {
                     "sheet": sheet.name,
                     "frame_ids": [f.id for f in group],
                     "ocr_text": {
@@ -620,8 +669,17 @@ def analyze(
                     },
                     "response": data,
                     "accepted": [p.frame_id for p in found],
-                })
-                print(f"  Qwen {n}/{len(sheets)}: {len(found)} candidato(s)", flush=True)
+                }
+                if sheet_error:
+                    sheet_report["error"] = sheet_error
+                    print(
+                        f"  Qwen {n}/{len(sheets)}: FALHOU nesta folha; "
+                        f"vou continuar. {sheet_error}",
+                        flush=True,
+                    )
+                else:
+                    print(f"  Qwen {n}/{len(sheets)}: {len(found)} candidato(s)", flush=True)
+                sheet_reports.append(sheet_report)
             final_stat = source.stat()
             if (final_stat.st_size, final_stat.st_mtime_ns) != signature:
                 raise RuntimeError(f"O ficheiro mudou durante a análise; ignorado: {source.name}")
@@ -655,6 +713,10 @@ def analyze(
         make_montage(ffmpeg, chosen, montage_path, run_dir / "montage.log")
         montage = str(montage_path)
     report_path = run_dir / "report.json"
+    qwen_failed_sheets = sum(
+        1 for video in video_reports
+        for sheet in video["sheets"] if "error" in sheet
+    )
     report = {
         "schema_version": 2,
         "created_at": datetime.now().astimezone().isoformat(),
@@ -669,6 +731,7 @@ def analyze(
             "minimum_score": minimum, "maximum_highlights": maximum,
         },
         "videos": video_reports,
+        "qwen_failed_sheets": qwen_failed_sheets,
         "selected_highlights": [serialize(p) for p in chosen],
         "montage": montage, "report": str(report_path),
     }
@@ -715,6 +778,7 @@ def main() -> int:
             "model": report["model"], "ocr_engine": report["ocr_engine"],
             "videos": len(report["videos"]),
             "highlights": len(report["selected_highlights"]),
+            "qwen_failed_sheets": report["qwen_failed_sheets"],
             "montage": report["montage"], "report": report["report"],
         }, ensure_ascii=False, indent=2))
         if report["montage"]:
