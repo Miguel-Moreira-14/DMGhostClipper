@@ -22,7 +22,7 @@ Este módulo é autónomo e não importa a aplicação de produção, não abre 
 
 - A imagem enviada à IA é um screenshot separado da fonte OBS. Não altera a imagem apresentada no monitor nem reencoda a gravação do jogo.
 - Os screenshots de análise são enviados diretamente do Python para o Windows OCR através de memória (Base64 + stream WinRT), sem criar ficheiros temporários no disco. Os frames dos candidatos enviados ao Qwen são guardados apenas localmente para auditoria.
-- Os clips automáticos são pedidos ao Backtrack do Aitum Vertical através do vendor API local do OBS WebSocket. O Aitum usa a sua própria duração, qualidade e pasta de destino.
+- Os clips automáticos são pedidos ao Backtrack do Aitum Vertical através do vendor API local do OBS WebSocket, indicando explicitamente a largura e altura da canvas alvo. A predefinição é 1080×1920, que é também a resolução por defeito do plugin; altera `aitum.canvas_width` e `aitum.canvas_height` no ficheiro de configuração se a tua canvas usar outra resolução.
 - O Aitum responde se aceitou o pedido, mas a API atual não devolve o caminho final nem uma confirmação de conclusão do ficheiro. O observador regista o pedido aceite; confirma o MP4 na pasta definida em Backtrack Recording Path.
 - O perfil de baixo impacto limita a captura a 1280×720, qualidade JPEG 78 e 1 screenshot/s. O Qwen recebe no máximo uma imagem reduzida por candidato, contexto até 4096 tokens e resposta curta; só existe um pedido Qwen pendente de cada vez.
 - Os três frames originais do candidato continuam guardados localmente para auditoria, sem serem enviados todos ao Qwen.
@@ -35,6 +35,7 @@ Este módulo é autónomo e não importa a aplicação de produção, não abre 
 - OBS Studio com obs-websocket 5.x.
 - OBS a correr localmente.
 - Aitum Vertical Plugin instalado e ativo no OBS. Para OBS 33, recomenda-se Aitum Vertical 1.6.7 ou superior; a versão 1.6.7 corrigiu o guardado de Backtrack no OBS 33.
+- A canvas Aitum alvo deve corresponder a `aitum.canvas_width` e `aitum.canvas_height` (por defeito 1080×1920).
 - Ollama local a correr em 127.0.0.1:11434.
 - Modelo de visão qwen3-vl:4b-instruct já instalado no Ollama.
 - O idioma de reconhecimento English (United States) instalado nas funcionalidades de idioma do Windows.
@@ -59,7 +60,7 @@ O script cria experiments/qwen3vl/realtime_observer/.venv, instala as dependênc
 2. Em Tools / Ferramentas → WebSocket Server Settings, ativar o servidor WebSocket.
 3. Manter a porta local 4455 (por defeito) e definir uma palavra-passe.
 4. Na lista de fontes OBS, confirmar que existe uma fonte direta de captura do Warzone (normalmente Game Capture). Evitar escolher a cena inteira com webcam, alertas ou overlays.
-5. No Aitum Vertical → Settings → Backtrack, ativa o Backtrack, define a duração (por exemplo, 30 segundos) e confirma a Backtrack Recording Path. O observador não altera nem inicia/paralisa o buffer do Aitum.
+5. No Aitum Vertical → Settings → General, confirma a resolução da canvas (por defeito 1080×1920). No Aitum Vertical → Settings → Backtrack, ativa o Backtrack, define a duração (por exemplo, 30 segundos) e confirma a Backtrack Recording Path. O observador não altera nem inicia/paralisa o buffer do Aitum.
 
 ## Configurar a fonte do jogo
 
@@ -77,7 +78,7 @@ Se a fonte não devolver uma imagem real do jogo, escolhe outra entrada em OBS e
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\realtime_observer\doctor.ps1'
 ```
 
-O diagnóstico verifica ligação WebSocket, fonte OBS e screenshot, Windows OCR e idioma inglês, Ollama e capacidade vision do modelo Qwen, pasta local para registos e, quando disponível, versão do Aitum Vertical e estado do Backtrack.
+O diagnóstico verifica ligação WebSocket, fonte OBS e screenshot, Windows OCR e idioma inglês, Ollama e capacidade vision do modelo Qwen, pasta local para registos e, quando disponível, versão do Aitum Vertical e estado do Backtrack na resolução configurada.
 
 ## Primeiro teste — observação sem guardar clips
 
