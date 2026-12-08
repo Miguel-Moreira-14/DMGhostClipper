@@ -818,15 +818,6 @@ def finalize_candidate(
         candidate["decision_source"] = "hud_ocr"
         completed: Future[dict[str, Any]] = Future()
         completed.set_result(hud_result)
-        emit_dashboard("DASHBOARD_EVENT", {
-            "event_id": candidate["event_id"],
-            "category": hud_result["category"],
-            "decision": hud_result["decision"],
-            "summary": hud_result["event_summary"],
-            "signals": candidate.get("signals", []),
-            "source": "HUD",
-            "observed_at": candidate.get("observed_at"),
-        })
         pending.append((completed, candidate))
         print(
             f"[HUD] {candidate['event_id']} | {hud_result['category']} | "
@@ -1266,6 +1257,8 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                         "backtrack": live_status.get("backtrack") is True,
                         "recording": live_status.get("recording") is True,
                         "streaming": live_status.get("streaming") is True,
+                        "canvas_width": int(config["aitum"]["canvas_width"]),
+                        "canvas_height": int(config["aitum"]["canvas_height"]),
                     })
                 except Exception as status_exc:
                     emit_dashboard("DASHBOARD_STATUS", {
@@ -1338,7 +1331,19 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 request_aitum_clip(
                     obs, batch_candidate, run_dir, config["aitum"], saved_during_shutdown=True
                 )
+                emit_dashboard("DASHBOARD_CLIP", {
+                    "accepted": True,
+                    "event_count": batch_candidate.get("event_count", 1),
+                    "event_ids": batch_candidate.get("event_ids", []),
+                    "saved_during_shutdown": True,
+                })
             except Exception as exc:
+                emit_dashboard("DASHBOARD_CLIP", {
+                    "accepted": False,
+                    "event_count": batch_candidate.get("event_count", 1),
+                    "error": str(exc),
+                    "saved_during_shutdown": True,
+                })
                 write_jsonl(run_dir / "events.jsonl", {
                     "event_id": batch_candidate["event_id"],
                     "event_ids": batch_candidate.get("event_ids", []),
