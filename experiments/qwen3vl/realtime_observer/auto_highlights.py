@@ -32,14 +32,14 @@ CATEGORIES = {
     "intense_combat": 55, "enemy_downed": 40, "other": 20, "unknown": 0,
 }
 HUD_PATTERNS = {
-    "squad_wipe": re.compile(r"\\b(?:SQUAD|TEAM)\\s+WIPE(?:D)?\\b", re.IGNORECASE),
-    "triple_kill": re.compile(r"\\bTRIPLE\\s+KILL\\b", re.IGNORECASE),
-    "double_kill": re.compile(r"\\bDOUBLE\\s+KILL\\b", re.IGNORECASE),
-    "victory": re.compile(r"\\bVICTORY\\b|\\bWARZONE\\s+WIN\\b", re.IGNORECASE),
-    "enemy_killed": re.compile(r"\\bENEMY\\s+KILLED\\b", re.IGNORECASE),
-    "elimination": re.compile(r"\\bELIMINAT(?:ION|ED)\\b", re.IGNORECASE),
-    "headshot": re.compile(r"\\bHEADSHOT\\b", re.IGNORECASE),
-    "enemy_downed": re.compile(r"\\bENEMY\\s+DOWN(?:ED)?\\b", re.IGNORECASE),
+    "squad_wipe": re.compile(r"\b(?:SQUAD|TEAM)\s+WIPE(?:D)?\b", re.IGNORECASE),
+    "triple_kill": re.compile(r"\bTRIPLE\s+KILL\b", re.IGNORECASE),
+    "double_kill": re.compile(r"\bDOUBLE\s+KILL\b", re.IGNORECASE),
+    "victory": re.compile(r"\bVICTORY\b|\bWARZONE\s+WIN\b", re.IGNORECASE),
+    "enemy_killed": re.compile(r"\bENEMY\s+KILLED\b", re.IGNORECASE),
+    "elimination": re.compile(r"\bELIMINAT(?:ION|ED)\b", re.IGNORECASE),
+    "headshot": re.compile(r"\bHEADSHOT\b", re.IGNORECASE),
+    "enemy_downed": re.compile(r"\bENEMY\s+DOWN(?:ED)?\b", re.IGNORECASE),
 }
 HUD_CATEGORY = {
     "squad_wipe": "squad_wipe", "triple_kill": "triple_kill",
@@ -303,10 +303,12 @@ def check_model(model: str, timeout: int) -> str:
             raise RuntimeError(f"O modelo {exact} não declara capacidade de visão.")
     return str(exact)
 
-def extract(ffmpeg: str, source: Path, duration: float, interval: float, folder: Path) -> list[Frame]:
+def extract(
+    ffmpeg: str, source: Path, duration: float, interval: float, folder: Path,
+    gameplay_region: str,
+) -> list[Frame]:
     folder.mkdir(parents=True, exist_ok=False)
-    vf = (f"fps={1 / interval:.8f},scale={TW}:{TH}:force_original_aspect_ratio=decrease,"
-          f"pad={TW}:{TH}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1")
+    vf = build_video_filter(interval, gameplay_region)
     pattern = folder / "frame_%05d.jpg"
     run([ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", str(source),
          "-vf", vf, "-q:v", "3", "-frames:v", str(max(1, math.ceil(duration / interval))),
@@ -318,31 +320,38 @@ def extract(ffmpeg: str, source: Path, duration: float, interval: float, folder:
         raise RuntimeError(f"Não foram extraídos fotogramas de {source.name}")
     return frames
 
-def make_sheets(frames: list[Frame], folder: Path) -> list[tuple[Path, list[Frame]]]:
+
+def make_sheets(
+    frames: list[Frame], folder: Path, gameplay_region: str,
+) -> list[tuple[Path, list[Frame]]]:
     folder.mkdir(parents=True, exist_ok=False)
+    width, height = frame_dimensions(gameplay_region)
     try:
-        font = ImageFont.truetype(r"C:\Windows\Fonts\segoeuib.ttf", 16)
+        font = ImageFont.truetype(r"C:\Windows\Fonts\segoeuib.ttf", 18)
     except OSError:
         font = ImageFont.load_default()
     output = []
     for n, offset in enumerate(range(0, len(frames), PER_SHEET), 1):
         group = frames[offset:offset + PER_SHEET]
-        sheet = Image.new("RGB", (COLS * TW, ROWS * (TH + LABEL)), "#101722")
+        sheet = Image.new("RGB", (COLS * width, ROWS * (height + LABEL)), "#101722")
         draw = ImageDraw.Draw(sheet)
         for i, frame in enumerate(group):
-            x, y = (i % COLS) * TW, (i // COLS) * (TH + LABEL)
+            x, y = (i % COLS) * width, (i // COLS) * (height + LABEL)
             with Image.open(frame.path) as image:
                 sheet.paste(image.convert("RGB"), (x, y + LABEL))
-            draw.rectangle((x, y, x + TW - 1, y + LABEL - 1), fill="#26364B")
+            draw.rectangle((x, y, x + width - 1, y + LABEL - 1), fill="#26364B")
             draw.text((x + 8, y + 7), f"{frame.id}   {frame.seconds:05.1f}s", font=font, fill="white")
         path = folder / f"contact_{n:03d}.jpg"
-        sheet.save(path, "JPEG", quality=88, optimize=True)
+        sheet.save(path, "JPEG", quality=90, optimize=True)
         output.append((path, group))
     return output
 
 def ask_qwen(model: str, sheet: Path, frames: list[Frame], timeout: int) -> dict[str, Any]:
-    mapping = "\n".join(f"{f.id} = {f.seconds:.3f}s" for f in frames)
-    prompt = PROMPT + "\n\nMAPA EXATO:\n" + mapping
+    mapping = "\n".join(
+        f"{f.id} = {f.seconds:.3f}s | OCR local: {' '.join(f.ocr_text.split())[:180] or '(sem texto)'}"
+        for f in frames
+    )
+    prompt = PROMPT + "\n\nMAPA E OCR LOCAL:\n" + mapping
     payload = {"model": model, "stream": False, "format": SCHEMA, "keep_alive": "5m",
                "options": {"temperature": 0, "num_ctx": 4096, "num_predict": 350},
                "messages": [{"role": "user", "content": prompt,
@@ -447,9 +456,12 @@ def serialize(p: Pick) -> dict[str, Any]:
             "visible_evidence": p.evidence, "start_seconds": p.start,
             "end_seconds": p.end, "has_audio": p.audio}
 
-def analyze(input_dir: Path, output_dir: Path, model: str, interval: float, before: float,
-            after: float, minimum: int, maximum: int, timeout: int,
-            names: list[str] | None = None) -> dict[str, Any]:
+def analyze(
+    input_dir: Path, output_dir: Path, model: str, interval: float, before: float,
+    after: float, minimum: int, maximum: int, timeout: int,
+    names: list[str] | None = None, qwen_every: float = 4.0,
+    gameplay_region: str = "bottom-half",
+) -> dict[str, Any]:
     ffmpeg, ffprobe = tools()
     model = check_model(model, timeout)
     input_dir = input_dir.expanduser().resolve(strict=True)
@@ -463,35 +475,76 @@ def analyze(input_dir: Path, output_dir: Path, model: str, interval: float, befo
         files = [p for p in files if p.name.casefold() in wanted]
     if not files:
         raise FileNotFoundError(f"Não encontrei Backtrack*.mp4 em {input_dir}")
+    select_qwen_frames([Frame("F0001", 0.0, Path("sample.jpg"))], interval, qwen_every)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     run_dir = output_dir / f"analysis-{stamp}"
     run_dir.mkdir()
-    all_picks, video_reports = [], []
-    for number, source in enumerate(files, 1):
-        stat = source.stat()
-        signature = (stat.st_size, stat.st_mtime_ns)
-        metadata = probe(ffprobe, source)
-        video_dir = run_dir / f"video-{number:03d}"
-        video_dir.mkdir()
-        frames = extract(ffmpeg, source, metadata["duration"], interval, video_dir / "frames")
-        sheets = make_sheets(frames, video_dir / "sheets")
-        picks, sheet_reports = [], []
-        print(f"[{number}/{len(files)}] {source.name}: {metadata['duration']:.1f}s, {len(frames)} amostras", flush=True)
-        for n, (sheet, group) in enumerate(sheets, 1):
-            data = ask_qwen(model, sheet, group, timeout)
-            found = validate(data, group, source, metadata["duration"], before, after, minimum,
-                             bool(metadata["audio"]))
-            picks.extend(found)
-            sheet_reports.append({"sheet": sheet.name, "frame_ids": [f.id for f in group],
-                                  "response": data, "accepted": [p.frame_id for p in found]})
-            print(f"  Qwen {n}/{len(sheets)}: {len(found)} candidato(s)", flush=True)
-        final_stat = source.stat()
-        if (final_stat.st_size, final_stat.st_mtime_ns) != signature:
-            raise RuntimeError(f"O ficheiro mudou durante a análise; ignorado: {source.name}")
-        picks = merge_overlaps(picks)
-        all_picks.extend(picks)
-        video_reports.append({"file": str(source), "metadata": metadata, "samples": len(frames),
-                              "sheets": sheet_reports, "merged_candidates": [serialize(p) for p in picks]})
+    all_picks: list[Pick] = []
+    video_reports: list[dict[str, Any]] = []
+    ocr = WindowsOCR(timeout=min(timeout, 60))
+    try:
+        for number, source in enumerate(files, 1):
+            stat = source.stat()
+            signature = (stat.st_size, stat.st_mtime_ns)
+            metadata = probe(ffprobe, source)
+            video_dir = run_dir / f"video-{number:03d}"
+            video_dir.mkdir()
+            frames = extract(
+                ffmpeg, source, metadata["duration"], interval,
+                video_dir / "frames", gameplay_region,
+            )
+            print(
+                f"[{number}/{len(files)}] {source.name}: {metadata['duration']:.1f}s, "
+                f"{len(frames)} amostras OCR",
+                flush=True,
+            )
+            for frame in frames:
+                frame.ocr_text = ocr.recognize(frame.path)
+            hud_picks, detections = build_hud_picks(
+                frames, source, metadata["duration"], before, after, bool(metadata["audio"]),
+            )
+            qwen_frames = select_qwen_frames(frames, interval, qwen_every)
+            sheets = make_sheets(qwen_frames, video_dir / "sheets", gameplay_region)
+            picks = list(hud_picks)
+            sheet_reports = []
+            print(
+                f"  Windows OCR: {len(detections)} fotograma(s) com sinais HUD; "
+                f"Qwen: {len(qwen_frames)} amostras em {len(sheets)} folhas",
+                flush=True,
+            )
+            for n, (sheet, group) in enumerate(sheets, 1):
+                data = ask_qwen(model, sheet, group, timeout)
+                found = validate(
+                    data, group, source, metadata["duration"], before, after,
+                    minimum, bool(metadata["audio"]),
+                )
+                picks.extend(found)
+                sheet_reports.append({
+                    "sheet": sheet.name,
+                    "frame_ids": [f.id for f in group],
+                    "ocr_text": {
+                        f.id: " ".join(f.ocr_text.split())[:240]
+                        for f in group if f.ocr_text.strip()
+                    },
+                    "response": data,
+                    "accepted": [p.frame_id for p in found],
+                })
+                print(f"  Qwen {n}/{len(sheets)}: {len(found)} candidato(s)", flush=True)
+            final_stat = source.stat()
+            if (final_stat.st_size, final_stat.st_mtime_ns) != signature:
+                raise RuntimeError(f"O ficheiro mudou durante a análise; ignorado: {source.name}")
+            picks = merge_overlaps(picks)
+            all_picks.extend(picks)
+            video_reports.append({
+                "file": str(source), "metadata": metadata,
+                "samples": len(frames), "qwen_samples": len(qwen_frames),
+                "ocr_engine": ocr.language,
+                "ocr_detections": detections,
+                "sheets": sheet_reports,
+                "merged_candidates": [serialize(p) for p in picks],
+            })
+    finally:
+        ocr.close()
     ranked = sorted(all_picks, key=lambda p: (CATEGORIES[p.category], p.score), reverse=True)
     chosen = sorted(ranked[:maximum], key=lambda p: (p.source.name.lower(), p.start))
     montage = None
@@ -500,15 +553,23 @@ def analyze(input_dir: Path, output_dir: Path, model: str, interval: float, befo
         make_montage(ffmpeg, chosen, montage_path, run_dir / "montage.log")
         montage = str(montage_path)
     report_path = run_dir / "report.json"
-    report = {"schema_version": 1, "created_at": datetime.now().astimezone().isoformat(),
-              "model": model, "ollama": OLLAMA,
-              "policy": "Ollama local; sem cloud/fallback/downloads; originais só de leitura.",
-              "input_dir": str(input_dir), "output_dir": str(output_dir),
-              "settings": {"interval_seconds": interval, "before_seconds": before,
-                           "after_seconds": after, "minimum_score": minimum,
-                           "maximum_highlights": maximum},
-              "videos": video_reports, "selected_highlights": [serialize(p) for p in chosen],
-              "montage": montage, "report": str(report_path)}
+    report = {
+        "schema_version": 2,
+        "created_at": datetime.now().astimezone().isoformat(),
+        "model": model, "ollama": OLLAMA,
+        "ocr_engine": "Windows OCR (local)",
+        "policy": "Windows OCR e Ollama locais; sem cloud/fallback/downloads; originais só de leitura.",
+        "input_dir": str(input_dir), "output_dir": str(output_dir),
+        "settings": {
+            "interval_seconds": interval, "qwen_interval_seconds": qwen_every,
+            "gameplay_region": gameplay_region,
+            "before_seconds": before, "after_seconds": after,
+            "minimum_score": minimum, "maximum_highlights": maximum,
+        },
+        "videos": video_reports,
+        "selected_highlights": [serialize(p) for p in chosen],
+        "montage": montage, "report": str(report_path),
+    }
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     return report
 
@@ -517,7 +578,12 @@ def main() -> int:
     parser.add_argument("--input-dir", type=Path, default=Path(r"D:\OBS"))
     parser.add_argument("--output-dir", type=Path, default=Path(r"D:\OBS\DMGhostHighlights"))
     parser.add_argument("--model", default=MODEL)
-    parser.add_argument("--interval", type=float, default=2.0)
+    parser.add_argument("--interval", type=float, default=1.0,
+                        help="Intervalo de análise Windows OCR (segundos).")
+    parser.add_argument("--qwen-every-seconds", type=float, default=4.0,
+                        help="Envia ao Qwen uma amostra a cada N segundos.")
+    parser.add_argument("--gameplay-region", choices=("bottom-half", "full"), default="bottom-half",
+                        help="Usa a metade inferior (gameplay) ou o fotograma completo.")
     parser.add_argument("--before", type=float, default=6.0)
     parser.add_argument("--after", type=float, default=6.0)
     parser.add_argument("--minimum-score", type=int, default=3, choices=(3, 4, 5))
@@ -525,18 +591,33 @@ def main() -> int:
     parser.add_argument("--timeout", type=int, default=240)
     parser.add_argument("--file", action="append")
     args = parser.parse_args()
-    if not 0.5 <= args.interval <= 10 or args.before < 0 or args.after < 0 or args.before + args.after < 2:
-        parser.error("Intervalo 0.5–10s; before/after não negativos e total >=2s.")
+    if not 0.5 <= args.interval <= 5 or args.before < 0 or args.after < 0 or args.before + args.after < 2:
+        parser.error("Intervalo OCR 0.5–5s; before/after não negativos e total >=2s.")
+    if not 1 <= args.qwen_every_seconds <= 30:
+        parser.error("--qwen-every-seconds tem de estar entre 1 e 30.")
+    try:
+        select_qwen_frames([Frame("F0001", 0.0, Path("sample.jpg"))],
+                           args.interval, args.qwen_every_seconds)
+    except ValueError as exc:
+        parser.error(str(exc))
     if not 1 <= args.maximum_highlights <= 100:
         parser.error("--maximum-highlights tem de estar entre 1 e 100.")
     try:
-        report = analyze(args.input_dir, args.output_dir, args.model, args.interval,
-                         args.before, args.after, args.minimum_score,
-                         args.maximum_highlights, args.timeout, args.file)
-        print(json.dumps({"model": report["model"], "videos": len(report["videos"]),
-                          "highlights": len(report["selected_highlights"]),
-                          "montage": report["montage"], "report": report["report"]},
-                         ensure_ascii=False, indent=2))
+        report = analyze(
+            args.input_dir, args.output_dir, args.model, args.interval,
+            args.before, args.after, args.minimum_score, args.maximum_highlights,
+            args.timeout, args.file, args.qwen_every_seconds, args.gameplay_region,
+        )
+        print(json.dumps({
+            "model": report["model"], "ocr_engine": report["ocr_engine"],
+            "videos": len(report["videos"]),
+            "highlights": len(report["selected_highlights"]),
+            "montage": report["montage"], "report": report["report"],
+        }, ensure_ascii=False, indent=2))
+        if report["montage"]:
+            print(f"Montagem criada: {report['montage']}")
+        else:
+            print("Análise concluída: não foram encontrados momentos aprovados; não foi criado MP4.")
         return 0
     except Exception as exc:
         print(f"ERRO: {exc}", file=sys.stderr, flush=True)
