@@ -3,7 +3,8 @@ from pathlib import Path
 
 from auto_highlights import (
     Frame, Pick, build_hud_picks, build_video_filter, detect_hud_signals,
-    detected_kill_count, hud_focus_box, merge_overlaps, select_qwen_frames, validate,
+    compact_retry_schema, detected_kill_count, hud_focus_box, merge_overlaps,
+    select_qwen_frames, validate,
 )
 
 
@@ -158,6 +159,13 @@ class AutoHighlightsTests(unittest.TestCase):
         picks = validate(data, self.frames, self.source, 58, 6, 14, 3, True)
         self.assertEqual(len(picks), 1)
         self.assertEqual(picks[0].category, "elimination")
+
+    def test_compact_qwen_retry_schema_reduces_output_size(self):
+        schema = compact_retry_schema()
+        self.assertEqual(schema["properties"]["highlights"]["maxItems"], 2)
+        properties = schema["properties"]["highlights"]["items"]["properties"]
+        self.assertEqual(properties["reason"]["maxLength"], 100)
+        self.assertEqual(properties["visible_evidence"]["maxLength"], 100)
 
     def test_merge_overlapping_picks_and_keep_highest_priority(self):
         first = Pick(self.source, "F0002", 10, "elimination", 3, "Kill", "HUD", 4, 16, True)
