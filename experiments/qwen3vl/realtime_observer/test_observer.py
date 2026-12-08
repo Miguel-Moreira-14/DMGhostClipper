@@ -4,6 +4,7 @@ import unittest
 from observer import (
     build_ocr_request,
     detect_hud_signals,
+    hud_trigger_result,
     normalize_hud_text,
     parse_qwen_response,
     prepare_qwen_images,
@@ -22,6 +23,32 @@ def raw_response(payload, done_reason="stop"):
 
 
 class RealtimeObserverTests(unittest.TestCase):
+    def test_enemy_downed_hud_signal_directly_recommends_clip(self):
+        result = hud_trigger_result({
+            "signals": ["enemy_downed"],
+            "ocr_text": "50 XP\\nENEMY DOWNED",
+        })
+        self.assertIsNotNone(result)
+        self.assertEqual(result["decision"], "save_clip")
+        self.assertEqual(result["category"], "enemy_downed")
+        self.assertIn("ENEMY DOWNED", result["visible_evidence"][0])
+        self.assertIn("não uma eliminação confirmada", result["event_summary"])
+
+    def test_explicit_multikill_hud_signal_directly_recommends_clip(self):
+        result = hud_trigger_result({
+            "signals": ["double_kill"],
+            "ocr_text": "DOUBLE KILL",
+        })
+        self.assertIsNotNone(result)
+        self.assertEqual(result["decision"], "save_clip")
+        self.assertEqual(result["category"], "double_kill")
+
+    def test_headshot_without_explicit_event_still_uses_qwen(self):
+        self.assertIsNone(hud_trigger_result({
+            "signals": ["headshot"],
+            "ocr_text": "HEADSHOT",
+        }))
+
     def test_qwen_image_preparation_sends_one_resized_frame(self):
         import base64
         from io import BytesIO
@@ -48,8 +75,13 @@ class RealtimeObserverTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare_qwen_images([b"image"], max_images=0)
 
-    def test_default_context_is_8192(self):
-        self.assertEqual(default_config()["analysis"]["num_ctx"], 8192)
+    def test_default_profile_is_low_impact(self):
+        config = default_config()
+        self.assertEqual(config["analysis"]["num_ctx"], 4096)
+        self.assertEqual(config["analysis"]["num_predict"], 128)
+        self.assertEqual(config["analysis"]["qwen_max_images"], 1)
+        self.assertEqual(config["analysis"]["max_pending_qwen"], 1)
+        self.assertEqual(config["capture"]["interval_seconds"], 1.0)
 
     def test_context_limit_error_triggers_single_larger_context_retry(self):
         detail = "request (5798 tokens) exceeds the available context size (4096 tokens)"
