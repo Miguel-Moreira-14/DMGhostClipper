@@ -84,6 +84,7 @@ class ObserverDashboard:
         self.dialog_message: tk.Label | None = None
         self.start_button: tk.Button | None = None
         self.ready = False
+        self.close_requested = False
         self.stop_file: Path | None = None
         self.clip_count = 0
         self.timer_deadline: float | None = None
@@ -391,8 +392,10 @@ class ObserverDashboard:
             self._set_status("backtrack", payload.get("backtrack") is True, "ATIVO" if payload.get("backtrack") else "INATIVO")
             self._set_status("recording", payload.get("recording") is True, "A GRAVAR" if payload.get("recording") else "PARADO")
             self.status_widgets["backtrack"][2].configure(
-                text=f"Canvas {payload.get('canvas_width', '—')}×{payload.get('canvas_height', '—')}"
-                if payload.get("canvas_width") else "Buffer Aitum"
+                text=(
+                    f"Buffer 60s • {payload.get('canvas_width', '—')}×{payload.get('canvas_height', '—')}"
+                    if payload.get("canvas_width") else "Buffer Aitum • 60s"
+                )
             )
         else:
             self._set_status("backtrack", False, "SEM LIGAÇÃO")
@@ -499,16 +502,37 @@ class ObserverDashboard:
             )
         else:
             self._set_log(f"Observer terminou (código {code}).", AMBER if code == 0 else RED)
+        if self.close_requested:
+            try:
+                self.root.destroy()
+            except tk.TclError:
+                pass
+
+    def _wait_for_shutdown_before_close(self) -> None:
+        if self.process is not None and self.process.poll() is None:
+            self.root.after(250, self._wait_for_shutdown_before_close)
+            return
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
 
     def close(self) -> None:
+        if self.close_requested:
+            return
+        self.close_requested = True
         if self.process is not None and self.process.poll() is None:
             if self.stop_file is not None:
                 try:
                     self.stop_file.touch(exist_ok=True)
+                    self._set_log("A terminar o Observer de forma segura...", AMBER)
+                    self.root.after(250, self._wait_for_shutdown_before_close)
+                    return
                 except OSError:
-                    self.process.terminate()
-            else:
-                self.process.terminate()
+                    pass
+            self.process.terminate()
+            self.root.after(250, self._wait_for_shutdown_before_close)
+            return
         try:
             self.root.destroy()
         except tk.TclError:
