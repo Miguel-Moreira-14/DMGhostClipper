@@ -2,6 +2,7 @@ import unittest
 
 from obs_ws import (
     ObsWebSocketError,
+    build_aitum_canvas_request,
     build_authentication,
     parse_aitum_vendor_response,
     validate_obs_url,
@@ -9,6 +10,28 @@ from obs_ws import (
 
 
 class ObsWebSocketTests(unittest.TestCase):
+    def test_aitum_canvas_request_includes_explicit_resolution(self):
+        self.assertEqual(
+            build_aitum_canvas_request(1080, 1920),
+            {"width": 1080, "height": 1920},
+        )
+
+    def test_aitum_canvas_request_can_include_filename_override(self):
+        self.assertEqual(
+            build_aitum_canvas_request(1080, 1920, "DMGhost_%CCYY-%MM-%DD"),
+            {
+                "width": 1080,
+                "height": 1920,
+                "filename": "DMGhost_%CCYY-%MM-%DD",
+            },
+        )
+
+    def test_aitum_canvas_request_rejects_nonpositive_resolution(self):
+        with self.assertRaises(ValueError):
+            build_aitum_canvas_request(0, 1920)
+        with self.assertRaises(ValueError):
+            build_aitum_canvas_request(1080, -1)
+
     def test_aitum_vendor_success_response_is_unwrapped(self):
         response = {
             "vendorName": "aitum-vertical-canvas",
