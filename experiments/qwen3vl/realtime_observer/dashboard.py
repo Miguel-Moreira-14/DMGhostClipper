@@ -8,8 +8,14 @@ import sys
 import threading
 import time
 import tkinter as tk
+from tkinter import ttk
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
+
+from PIL import Image
+
+from obs_ws import ObsWebSocket
 
 
 HERE = Path(__file__).resolve().parent
@@ -41,6 +47,56 @@ CATEGORY_STYLE = {
     "other_highlight": ("MOMENTO DETETADO", "#24334A", "#B6C7DB"),
     "unknown": ("EVENTO POR CLASSIFICAR", "#24334A", "#B6C7DB"),
 }
+
+
+VIDEO_SOURCE_KIND_LABELS = {
+    "game_capture": "Captura de jogo",
+    "dshow_input": "Dispositivo de captura de vídeo (webcam/capturadora)",
+    "monitor_capture": "Captura de ecrã",
+    "window_capture": "Captura de janela",
+    "browser_source": "Fonte de navegador",
+    "image_source": "Fonte de imagem",
+    "ffmpeg_source": "Fonte de vídeo/ficheiro",
+}
+
+
+def format_source_options(inputs: list[dict]) -> list[dict[str, str]]:
+    """Build readable OBS source options while retaining exact source names."""
+    options = []
+    for item in inputs:
+        name = str(item.get("inputName") or "").strip()
+        if not name:
+            continue
+        kind = str(item.get("inputKind") or "").strip()
+        kind_label = VIDEO_SOURCE_KIND_LABELS.get(kind, kind or "tipo não identificado")
+        options.append({
+            "label": f"{name}  |  {kind_label}",
+            "name": name,
+            "kind": kind,
+        })
+    return sorted(options, key=lambda item: item["label"].casefold())
+
+
+def save_selected_source(config_path: Path, source_name: str) -> None:
+    """Persist only the chosen OBS source without changing other settings."""
+    source_name = str(source_name).strip()
+    if not source_name:
+        raise ValueError("A fonte OBS não pode ficar vazia.")
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    obs_config = config.get("obs")
+    if not isinstance(obs_config, dict):
+        raise ValueError("A configuração não contém a secção OBS esperada.")
+    obs_config["source_name"] = source_name
+    temporary_path = config_path.with_name(config_path.name + ".tmp")
+    try:
+        temporary_path.write_text(
+            json.dumps(config, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(temporary_path, config_path)
+    finally:
+        if temporary_path.exists():
+            temporary_path.unlink()
 
 
 def parse_dashboard_line(line: str) -> tuple[str, dict] | None:
@@ -80,7 +136,11 @@ class ObserverDashboard:
         self.dialog: tk.Toplevel | None = None
         self.password_entry: tk.Entry | None = None
         self.dialog_message: tk.Label | None = None
+        self.load_sources_button: tk.Button | None = None
         self.start_button: tk.Button | None = None
+        self.source_combo: ttk.Combobox | None = None
+        self.source_options: dict[str, dict[str, str]] = {}
+        self.source_caption: tk.Label | None = None
         self.ready = False
         self.close_requested = False
         self.last_start_error = ""
@@ -117,6 +177,7 @@ class ObserverDashboard:
         left.pack(side="left", fill="x", expand=True)
         self._label(left, "DMGHOST  |  OBSERVER", 22, TEXT, "bold").pack(anchor="w")
         self._label(left, "THE HUNTER  •  WARZONE LIVE MONITOR", 9, MUTED, "bold").pack(anchor="w", pady=(3, 0))
+        self.source_caption = self._label(left, "FONTE OBS: —", 8, MUTED).pack(anchor="w", pady=(5, 0))
 
         self.stop_button = tk.Button(
             header,
@@ -215,7 +276,7 @@ class ObserverDashboard:
         dialog.title("Ligar ao OBS")
         dialog.configure(bg=PANEL)
         dialog.resizable(False, False)
-        dialog.geometry("440x280")
+        dialog.geometry("560x470")
         # The main root stays withdrawn until OBS is ready. On Windows,
         # making this dialog transient for a withdrawn owner can hide it.
         dialog.protocol("WM_DELETE_WINDOW", self.close)
@@ -223,7 +284,14 @@ class ObserverDashboard:
         body = tk.Frame(dialog, bg=PANEL, padx=28, pady=24)
         body.pack(fill="both", expand=True)
         self._label(body, "LIGAÇÃO OBS WEBSOCKET", 15, TEXT, "bold").pack(anchor="w")
-        self._label(body, "Introduz a palavra-passe configurada no OBS Studio.", 9, MUTED).pack(anchor="w", pady=(7, 18))
+        self._label(
+            body,
+            "Introduz a palavra-passe e escolhe a fonte de imagem que o Observer deve analisar.",
+            9,
+            MUTED,
+            wraplength=480,
+            justify="left",
+        ).pack(anchor="w", pady=(7, 16))
         self._label(body, "PALAVRA-PASSE", 8, "#B8C7D9", "bold").pack(anchor="w", pady=(0, 6))
 
         self.password_entry = tk.Entry(
@@ -237,12 +305,63 @@ class ObserverDashboard:
             font=("Segoe UI", 12),
         )
         self.password_entry.pack(fill="x", ipady=11)
-        self.password_entry.bind("<Return>", lambda _event: self._submit_password())
-        self.dialog_message = self._label(body, "A palavra-passe só é usada nesta sessão; não é guardada.", 8, MUTED)
-        self.dialog_message.pack(anchor="w", pady=(10, 12))
+        self.password_entry.bind("<Return>", lambda _event: self._load_obs_sources())
+
+        self.load_sources_button = tk.Button(
+            body,
+            text="CARREGAR FONTES DO OBS",
+            command=self._load_obs_sources,
+            bg="#243B59",
+            fg="white",
+            activebackground="#345477",
+            activeforeground="white",
+            relief="flat",
+            bd=0,
+            padx=16,
+            pady=10,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        )
+        self.load_sources_button.pack(fill="x", pady=(12, 16))
+
+        self._label(body, "FONTE DE IMAGEM", 8, "#B8C7D9", "bold").pack(anchor="w", pady=(0, 6))
+        style = ttk.Style(dialog)
+        style.configure(
+            "Observer.TCombobox",
+            fieldbackground="#0A1423",
+            background="#0A1423",
+            foreground=TEXT,
+            arrowcolor=TEXT,
+        )
+        self.source_combo = ttk.Combobox(
+            body,
+            state="readonly",
+            style="Observer.TCombobox",
+            font=("Segoe UI", 10),
+        )
+        self.source_combo.pack(fill="x", ipady=5)
+        self._label(
+            body,
+            "PC: normalmente Game Capture. PS5: seleciona Dispositivo de captura de vídeo "
+            "(dshow_input) ou o nome da tua capturadora.",
+            8,
+            MUTED,
+            wraplength=480,
+            justify="left",
+        ).pack(anchor="w", pady=(7, 12))
+
+        self.dialog_message = self._label(
+            body,
+            "A password não é guardada. A fonte escolhida fica memorizada para a próxima sessão.",
+            8,
+            MUTED,
+            wraplength=480,
+            justify="left",
+        )
+        self.dialog_message.pack(anchor="w", pady=(0, 12))
         self.start_button = tk.Button(
             body,
-            text="LIGAR E INICIAR OBSERVER",
+            text="TESTAR FONTE E INICIAR OBSERVER",
             command=self._submit_password,
             bg="#176B4B",
             fg="white",
@@ -254,6 +373,7 @@ class ObserverDashboard:
             pady=11,
             font=("Segoe UI", 9, "bold"),
             cursor="hand2",
+            state="disabled",
         )
         self.start_button.pack(fill="x")
         dialog.update_idletasks()
@@ -264,6 +384,115 @@ class ObserverDashboard:
     def _dialog_status(self, text: str, color: str = MUTED) -> None:
         if self.dialog_message is not None and self.dialog_message.winfo_exists():
             self.dialog_message.configure(text=text, fg=color)
+
+    def _read_obs_connection(self) -> tuple[str, str]:
+        config = json.loads(CONFIG.read_text(encoding="utf-8"))
+        obs_config = config.get("obs")
+        if not isinstance(obs_config, dict):
+            raise ValueError("A configuração não contém a secção OBS esperada.")
+        url = str(obs_config.get("url") or "ws://127.0.0.1:4455")
+        current_source = str(obs_config.get("source_name") or "")
+        return url, current_source
+
+    def _load_obs_sources(self) -> None:
+        if self.process is not None and self.process.poll() is None:
+            return
+        if not CONFIG.is_file():
+            self._dialog_status("Falta config.json. Executa primeiro configure.ps1.", RED)
+            return
+        password = self.password_entry.get() if self.password_entry is not None else ""
+        if not password:
+            self._dialog_status("Introduz a palavra-passe do OBS.", AMBER)
+            return
+        try:
+            url, current_source = self._read_obs_connection()
+        except Exception as exc:
+            self._dialog_status(f"Não foi possível ler a configuração OBS: {exc}", RED)
+            return
+
+        self.load_sources_button.configure(state="disabled", text="A CARREGAR FONTES...")
+        self.start_button.configure(state="disabled")
+        self._dialog_status("A ligar ao OBS e a consultar as fontes disponíveis...", AMBER)
+        threading.Thread(
+            target=self._fetch_obs_sources,
+            args=(url, password, current_source),
+            daemon=True,
+            name="obs-source-list",
+        ).start()
+
+    def _fetch_obs_sources(self, url: str, password: str, current_source: str) -> None:
+        try:
+            with ObsWebSocket(url, password, timeout=10) as obs:
+                version = obs.get_version()
+                options = format_source_options(obs.get_inputs())
+            if not options:
+                raise RuntimeError("O OBS não devolveu fontes de entrada.")
+            self.messages.put(("sources_loaded", {
+                "options": options,
+                "current_source": current_source,
+                "obs_version": str(version.get("obsVersion") or "OBS"),
+            }))
+        except Exception as exc:
+            self.messages.put(("sources_error", str(exc)))
+
+    def _apply_loaded_sources(self, payload: dict) -> None:
+        options = payload.get("options") or []
+        self.source_options = {
+            str(item["label"]): item
+            for item in options
+            if isinstance(item, dict) and item.get("label") and item.get("name")
+        }
+        labels = list(self.source_options)
+        self.source_combo.configure(values=labels)
+        current_source = str(payload.get("current_source") or "")
+        selected = next(
+            (label for label, item in self.source_options.items() if item["name"] == current_source),
+            "",
+        )
+        if not selected:
+            preferred = ("game_capture", "dshow_input", "monitor_capture", "window_capture")
+            selected = next(
+                (
+                    label for kind in preferred
+                    for label, item in self.source_options.items()
+                    if item.get("kind") == kind
+                ),
+                labels[0] if labels else "",
+            )
+        self.source_combo.set(selected)
+        self.load_sources_button.configure(state="normal", text="ATUALIZAR FONTES")
+        self.start_button.configure(
+            state="normal" if selected else "disabled",
+            text="TESTAR FONTE E INICIAR OBSERVER",
+        )
+        self._dialog_status(
+            f"{payload.get('obs_version', 'OBS')} ligado. {len(labels)} fontes encontradas. "
+            "Escolhe a fonte que contém o jogo.",
+            GREEN,
+        )
+
+    def _validate_source_and_start(self, url: str, password: str, source_name: str) -> None:
+        try:
+            with ObsWebSocket(url, password, timeout=10) as obs:
+                inputs = obs.get_inputs()
+                available_names = {str(item.get("inputName") or "") for item in inputs}
+                if source_name not in available_names:
+                    raise RuntimeError(f"A fonte '{source_name}' já não existe no OBS. Atualiza a lista.")
+                image_data = obs.get_source_screenshot(source_name, 1280, 720, 78)
+            with Image.open(BytesIO(image_data)) as image:
+                image.load()
+                dimensions = image.size
+                if dimensions[0] < 2 or dimensions[1] < 2:
+                    raise RuntimeError("O OBS devolveu uma imagem sem dimensões válidas.")
+            save_selected_source(CONFIG, source_name)
+            self.messages.put(("source_validated", {
+                "password": password,
+                "source_name": source_name,
+                "width": dimensions[0],
+                "height": dimensions[1],
+            }))
+        except Exception as exc:
+            self.messages.put(("source_validation_error", str(exc)))
 
     def _submit_password(self) -> None:
         if self.process is not None and self.process.poll() is None:
@@ -278,11 +507,37 @@ class ObserverDashboard:
         if not password:
             self._dialog_status("Introduz a palavra-passe do OBS.", AMBER)
             return
+        selected_label = self.source_combo.get() if self.source_combo is not None else ""
+        selected = self.source_options.get(selected_label)
+        if not selected:
+            self._dialog_status("Carrega as fontes do OBS e escolhe a fonte de imagem.", AMBER)
+            return
+        try:
+            url, _current_source = self._read_obs_connection()
+        except Exception as exc:
+            self._dialog_status(f"Não foi possível ler a configuração OBS: {exc}", RED)
+            return
 
+        source_name = str(selected["name"])
         self.last_start_error = ""
-        self.start_button.configure(state="disabled", text="A LIGAR...")
-        self.password_entry.delete(0, "end")
-        self._dialog_status("A validar OBS, OCR, Ollama e Aitum. Esta janela fecha quando estiver tudo pronto.", AMBER)
+        self.load_sources_button.configure(state="disabled")
+        self.start_button.configure(state="disabled", text="A TESTAR A FONTE...")
+        self._dialog_status(f"A testar a imagem de '{source_name}' antes de iniciar...", AMBER)
+        threading.Thread(
+            target=self._validate_source_and_start,
+            args=(url, password, source_name),
+            daemon=True,
+            name="obs-source-validation",
+        ).start()
+
+    def _start_observer_process(self, payload: dict) -> None:
+        password = str(payload.get("password") or "")
+        source_name = str(payload.get("source_name") or "")
+        self._dialog_status(
+            f"Fonte validada: {source_name} ({payload.get('width')}×{payload.get('height')}). "
+            "A iniciar Observer...",
+            GREEN,
+        )
         command = [
             str(PYTHON),
             "-u",
@@ -294,6 +549,7 @@ class ObserverDashboard:
         ]
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
+            self.password_entry.delete(0, "end")
             self.process = subprocess.Popen(
                 command,
                 stdin=subprocess.PIPE,
@@ -314,6 +570,7 @@ class ObserverDashboard:
             self.reader_thread.start()
         except Exception as exc:
             self.process = None
+            self.load_sources_button.configure(state="normal")
             self.start_button.configure(state="normal", text="TENTAR NOVAMENTE")
             self._dialog_status(f"Não foi possível iniciar: {exc}", RED)
 
@@ -339,6 +596,18 @@ class ObserverDashboard:
                     self._handle_exit(int(value))
                 elif kind == "reader_error":
                     self._set_log(f"Erro a ler o Observer: {value}", RED)
+                elif kind == "sources_loaded":
+                    self._apply_loaded_sources(value)
+                elif kind == "sources_error":
+                    self.load_sources_button.configure(state="normal", text="TENTAR CARREGAR FONTES")
+                    self.start_button.configure(state="disabled")
+                    self._dialog_status(f"Não foi possível carregar as fontes: {value}", RED)
+                elif kind == "source_validated":
+                    self._start_observer_process(value)
+                elif kind == "source_validation_error":
+                    self.load_sources_button.configure(state="normal", text="ATUALIZAR FONTES")
+                    self.start_button.configure(state="normal", text="TENTAR NOVAMENTE")
+                    self._dialog_status(f"Não foi possível usar esta fonte: {value}", RED)
         except queue.Empty:
             pass
         self.root.after(100, self._poll_messages)
@@ -351,6 +620,9 @@ class ObserverDashboard:
                 self.ready = True
                 self.stop_file = Path(payload["stop_file"]) if payload.get("stop_file") else None
                 self._apply_status(payload)
+                source_name = str(payload.get("source_name") or "")
+                if source_name and self.source_caption is not None:
+                    self.source_caption.configure(text=f"FONTE OBS: {source_name}")
                 if self.dialog is not None and self.dialog.winfo_exists():
                     self.dialog.grab_release()
                     self.dialog.destroy()
@@ -498,6 +770,7 @@ class ObserverDashboard:
         self._set_status("observer", False, "PARADO")
         self.stop_button.configure(state="disabled")
         if self.dialog is not None and self.dialog.winfo_exists():
+            self.load_sources_button.configure(state="normal", text="ATUALIZAR FONTES")
             self.start_button.configure(state="normal", text="TENTAR NOVAMENTE")
             detail = self.last_start_error or (
                 "Não foi possível iniciar. Confirma a password OBS, OBS aberto e Aitum ativo."
