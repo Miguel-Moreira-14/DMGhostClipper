@@ -4,9 +4,12 @@ import argparse
 import base64
 import json
 import math
+import queue
+import re
 import shutil
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -17,18 +20,42 @@ from PIL import Image, ImageDraw, ImageFont
 
 OLLAMA = "http://127.0.0.1:11434"
 MODEL = "qwen3-vl:4b-instruct"
-TW, TH, LABEL = 288, 512, 32
-COLS, ROWS = 4, 3
+TW_GAME, TH_GAME = 544, 484
+TW_FULL, TH_FULL = 288, 512
+LABEL = 36
+COLS, ROWS = 2, 2
 PER_SHEET = COLS * ROWS
+OCR_WORKER = Path(__file__).resolve().parent.parent / "windows_ocr_worker.ps1"
 CATEGORIES = {
     "victory": 100, "squad_wipe": 95, "triple_kill": 90,
     "double_kill": 85, "elimination": 70, "headshot": 65,
     "intense_combat": 55, "enemy_downed": 40, "other": 20, "unknown": 0,
 }
+HUD_PATTERNS = {
+    "squad_wipe": re.compile(r"\\b(?:SQUAD|TEAM)\\s+WIPE(?:D)?\\b", re.IGNORECASE),
+    "triple_kill": re.compile(r"\\bTRIPLE\\s+KILL\\b", re.IGNORECASE),
+    "double_kill": re.compile(r"\\bDOUBLE\\s+KILL\\b", re.IGNORECASE),
+    "victory": re.compile(r"\\bVICTORY\\b|\\bWARZONE\\s+WIN\\b", re.IGNORECASE),
+    "enemy_killed": re.compile(r"\\bENEMY\\s+KILLED\\b", re.IGNORECASE),
+    "elimination": re.compile(r"\\bELIMINAT(?:ION|ED)\\b", re.IGNORECASE),
+    "headshot": re.compile(r"\\bHEADSHOT\\b", re.IGNORECASE),
+    "enemy_downed": re.compile(r"\\bENEMY\\s+DOWN(?:ED)?\\b", re.IGNORECASE),
+}
+HUD_CATEGORY = {
+    "squad_wipe": "squad_wipe", "triple_kill": "triple_kill",
+    "double_kill": "double_kill", "victory": "victory",
+    "enemy_killed": "elimination", "elimination": "elimination",
+    "headshot": "headshot", "enemy_downed": "enemy_downed",
+}
+HUD_SCORE = {
+    "squad_wipe": 5, "triple_kill": 5, "victory": 5,
+    "double_kill": 4, "enemy_killed": 4, "elimination": 4,
+    "headshot": 3, "enemy_downed": 3,
+}
 SCHEMA = {
     "type": "object",
     "properties": {"highlights": {
-        "type": "array", "maxItems": 8,
+        "type": "array", "maxItems": 3,
         "items": {"type": "object", "properties": {
             "frame_id": {"type": "string", "maxLength": 12},
             "category": {"type": "string", "enum": list(CATEGORIES)},
@@ -40,19 +67,23 @@ SCHEMA = {
     }},
     "required": ["highlights"], "additionalProperties": False,
 }
-PROMPT = """És um analista conservador de highlights de Call of Duty Warzone.
-A imagem é uma folha de contacto do mesmo vídeo. Lê as células por linhas, da esquerda para a direita. Cada célula contém um ID e o tempo relativo; o mapa abaixo confirma a correspondência.
-Escolhe no máximo 3 momentos realmente interessantes: eliminação visível no HUD, Double Kill, Triple Kill, Squad Wipe, Victory, headshot ou combate excepcionalmente intenso.
+PROMPT = """És um analista de highlights de Call of Duty Warzone.
+A imagem é uma folha de contacto 2x2 do mesmo vídeo: lê as quatro células por linhas, da esquerda para a direita. Cada célula contém um ID e o tempo relativo.
+A imagem mostra a zona de jogo, recortada da metade inferior do vídeo vertical original; a webcam foi excluída para tornar o HUD e a acção maiores.
+O mapa inclui texto detectado pelo Windows OCR local. Usa-o como pista e confirma, sempre que possível, que é coerente com a imagem.
+Escolhe até 3 momentos com evidência visível: ELIMINATION/ELIMINATED, DOUBLE KILL, TRIPLE KILL, SQUAD WIPE, VICTORY, HEADSHOT ou combate excepcionalmente intenso.
+Quando o HUD mostra claramente uma eliminação, não a ignores por ser uma imagem estática. Uma indicação HEADSHOT ELIMINATION é evidência de eliminação; ONE SHOT ONE KILL e LONGSHOT são indicadores de apoio.
 Não escolhas apenas corrida, mira, loot, explosões genéricas ou tiros sem evidência de resultado.
 ENEMY DOWN/DOWNED significa apenas derrube, nunca eliminação confirmada. Não inventes kills, nomes, contadores, texto HUD ou resultados.
-Devolve o ID exato da melhor célula como âncora. Score 5 = extraordinário e claro; 4 = muito bom; 3 = interessante; 1-2 = não incluir. Se não houver evidência clara, devolve lista vazia.
+Devolve o ID exacto da melhor célula como âncora. Score 5 = evento extraordinário e claro; 4 = eliminação clara ou momento muito bom; 3 = interessante; 1-2 = não incluir. Se não houver evidência clara, devolve lista vazia.
 Não repitas o mesmo momento. Escreve reason e visible_evidence em português de Portugal. Responde apenas com o JSON exigido."""
 
-@dataclass(frozen=True)
+@dataclass
 class Frame:
     id: str
     seconds: float
     path: Path
+    ocr_text: str = ""
 
 @dataclass
 class Pick:
@@ -66,6 +97,163 @@ class Pick:
     start: float
     end: float
     audio: bool
+
+class WindowsOCR:
+    """Persistent local Windows OCR worker; images stay on this PC."""
+
+    def __init__(self, timeout: float = 20.0) -> None:
+        if not OCR_WORKER.is_file():
+            raise FileNotFoundError(f"Worker Windows OCR não encontrado: {OCR_WORKER}")
+        self._queue: queue.Queue[str | None] = queue.Queue()
+        self._process = subprocess.Popen(
+            [
+                "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                "-File", str(OCR_WORKER), "-LanguageTag", "en-US",
+            ],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, encoding="utf-8", errors="replace", bufsize=1, shell=False,
+        )
+        self._reader = threading.Thread(target=self._read_output, daemon=True)
+        self._reader.start()
+        try:
+            probe = self._request({"probe": True}, timeout)
+            if not probe.get("available"):
+                raise RuntimeError("Windows OCR não está disponível neste computador.")
+            languages = [str(x).lower() for x in probe.get("available_languages", [])]
+            if "en-us" not in languages and not any(x.startswith("en-") for x in languages):
+                raise RuntimeError(
+                    "Não foi encontrado um motor OCR inglês. Instala English (United States) "
+                    "nas funcionalidades de idioma do Windows."
+                )
+            self.language = str(probe.get("language") or "en-US")
+        except Exception:
+            self.close()
+            raise
+
+    def _read_output(self) -> None:
+        assert self._process.stdout is not None
+        try:
+            for line in iter(self._process.stdout.readline, ""):
+                self._queue.put(line)
+        finally:
+            self._queue.put(None)
+
+    def _request(self, payload: dict[str, Any], timeout: float = 20.0) -> dict[str, Any]:
+        if self._process.poll() is not None:
+            raise RuntimeError(f"Windows OCR terminou: {self._process.returncode}")
+        assert self._process.stdin is not None
+        self._process.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        self._process.stdin.flush()
+        try:
+            line = self._queue.get(timeout=timeout)
+        except queue.Empty as exc:
+            raise TimeoutError("Windows OCR excedeu o tempo limite.") from exc
+        if line is None:
+            raise RuntimeError("Windows OCR fechou a saída.")
+        result = json.loads(line)
+        if "error" in result:
+            raise RuntimeError("Windows OCR: " + str(result["error"]))
+        return result
+
+    def recognize(self, image_path: Path) -> str:
+        payload = {
+            "image_base64": base64.b64encode(image_path.read_bytes()).decode("ascii"),
+            "regions": [{"name": "gameplay", "x": 0, "y": 0, "w": 1, "h": 1}],
+            "details": False,
+        }
+        result = self._request(payload)
+        return "\n".join(
+            str(region.get("text", "")).strip()
+            for region in result.get("regions", [])
+            if isinstance(region, dict) and str(region.get("text", "")).strip()
+        )
+
+    def close(self) -> None:
+        if getattr(self, "_process", None) is None:
+            return
+        if self._process.poll() is None:
+            self._process.terminate()
+            try:
+                self._process.wait(timeout=4)
+            except Exception:
+                self._process.kill()
+        for stream in (self._process.stdin, self._process.stdout):
+            if stream:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        reader = getattr(self, "_reader", None)
+        if reader:
+            reader.join(timeout=1)
+
+
+def detect_hud_signals(text: str) -> list[str]:
+    """Recognise explicit Warzone HUD labels without treating a down as a kill."""
+    if not isinstance(text, str) or not text.strip():
+        return []
+    return [name for name, pattern in HUD_PATTERNS.items() if pattern.search(text)]
+
+
+def frame_dimensions(gameplay_region: str) -> tuple[int, int]:
+    if gameplay_region == "bottom-half":
+        return TW_GAME, TH_GAME
+    if gameplay_region == "full":
+        return TW_FULL, TH_FULL
+    raise ValueError(f"Região de jogo inválida: {gameplay_region}")
+
+
+def build_video_filter(interval: float, gameplay_region: str) -> str:
+    width, height = frame_dimensions(gameplay_region)
+    filters = [f"fps={1 / interval:.8f}"]
+    if gameplay_region == "bottom-half":
+        filters.append("crop=iw:ih/2:0:ih/2")
+    filters.extend([
+        f"scale={width}:{height}:force_original_aspect_ratio=decrease",
+        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black",
+        "setsar=1",
+    ])
+    return ",".join(filters)
+
+
+def select_qwen_frames(frames: list[Frame], interval: float, qwen_every: float) -> list[Frame]:
+    step = round(qwen_every / interval)
+    if step < 1 or not math.isclose(step * interval, qwen_every, rel_tol=0, abs_tol=1e-6):
+        raise ValueError("--qwen-every-seconds tem de ser múltiplo de --interval.")
+    return frames[::step]
+
+
+def build_hud_picks(
+    frames: list[Frame], source: Path, duration: float, before: float, after: float,
+    audio: bool,
+) -> tuple[list[Pick], list[dict[str, Any]]]:
+    picks: list[Pick] = []
+    detections: list[dict[str, Any]] = []
+    for frame in frames:
+        signals = detect_hud_signals(frame.ocr_text)
+        if not signals:
+            continue
+        best_signal = max(
+            signals,
+            key=lambda signal: (CATEGORIES[HUD_CATEGORY[signal]], HUD_SCORE[signal]),
+        )
+        category = HUD_CATEGORY[best_signal]
+        start = max(0.0, frame.seconds - before)
+        end = min(duration, frame.seconds + after)
+        if end - start < 2:
+            continue
+        visible_text = " ".join(frame.ocr_text.split())[:240]
+        picks.append(Pick(
+            source, frame.id, frame.seconds, category, HUD_SCORE[best_signal],
+            "Sinal de evento reconhecido no HUD pelo Windows OCR local.",
+            visible_text, round(start, 3), round(end, 3), audio,
+        ))
+        detections.append({
+            "frame_id": frame.id, "time_seconds": frame.seconds,
+            "signals": signals, "text": visible_text,
+        })
+    return picks, detections
+
 
 def run(command: list[str], timeout: int = 600, log: Path | None = None) -> str:
     result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
