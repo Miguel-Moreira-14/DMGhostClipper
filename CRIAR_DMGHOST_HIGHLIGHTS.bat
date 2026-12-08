@@ -25,7 +25,7 @@ echo.
 if "%RESULT%"=="0" (
     echo Processo concluido. Consulta D:\OBS\DMGhostHighlights para ver o relatorio e a montagem, caso tenha sido criada.
 ) else (
-    echo A montagem terminou com erro. Consulta a mensagem acima.
+    echo O processo terminou com erro. Consulta a mensagem acima.
 )
 pause
 exit /b %RESULT%
