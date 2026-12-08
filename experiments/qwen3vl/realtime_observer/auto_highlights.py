@@ -20,6 +20,8 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
 
 OLLAMA = "http://127.0.0.1:11434"
 MODEL = "qwen3-vl:4b-instruct"
+DEFAULT_BEFORE_SECONDS = 6.0
+DEFAULT_AFTER_SECONDS = 4.0
 TW_GAME, TH_GAME = 544, 484
 TW_FULL, TH_FULL = 288, 512
 OCR_GAME_W, OCR_GAME_H = 1080, 960
@@ -749,9 +751,9 @@ def main() -> int:
                         help="Envia ao Qwen uma amostra a cada N segundos.")
     parser.add_argument("--gameplay-region", choices=("bottom-half", "full"), default="bottom-half",
                         help="Usa a metade inferior (gameplay) ou o fotograma completo.")
-    parser.add_argument("--before", type=float, default=6.0)
-    parser.add_argument("--after", type=float, default=14.0,
-                        help="Segundos adicionais depois do último evento (predefinição: 14).")
+    parser.add_argument("--before", type=float, default=DEFAULT_BEFORE_SECONDS)
+    parser.add_argument("--after", type=float, default=DEFAULT_AFTER_SECONDS,
+                        help="Segundos adicionais depois do último evento (predefinição: 4).")
     parser.add_argument("--minimum-score", type=int, default=3, choices=(3, 4, 5))
     parser.add_argument("--maximum-highlights", type=int, default=10)
     parser.add_argument("--timeout", type=int, default=240)
