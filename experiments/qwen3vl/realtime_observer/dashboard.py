@@ -10,7 +10,6 @@ import time
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
-from tkinter import messagebox
 
 
 HERE = Path(__file__).resolve().parent
@@ -27,7 +26,6 @@ MUTED = "#91A3B9"
 GREEN = "#21D07A"
 RED = "#FF5263"
 AMBER = "#F6B94A"
-BLUE = "#47A9FF"
 
 CATEGORY_STYLE = {
     "enemy_downed": ("DOWN  |  INIMIGO DERRUBADO", "#3A2B17", "#F5B942"),
@@ -85,6 +83,7 @@ class ObserverDashboard:
         self.start_button: tk.Button | None = None
         self.ready = False
         self.close_requested = False
+        self.last_start_error = ""
         self.stop_file: Path | None = None
         self.clip_count = 0
         self.timer_deadline: float | None = None
@@ -277,6 +276,7 @@ class ObserverDashboard:
             self._dialog_status("Introduz a palavra-passe do OBS.", AMBER)
             return
 
+        self.last_start_error = ""
         self.start_button.configure(state="disabled", text="A LIGAR...")
         self.password_entry.delete(0, "end")
         self._dialog_status("A validar OBS, OCR, Ollama e Aitum. Esta janela fecha quando estiver tudo pronto.", AMBER)
@@ -378,6 +378,7 @@ class ObserverDashboard:
             return
 
         if line.startswith("ERRO:") or "[ERRO AITUM]" in line or "Traceback" in line:
+            self.last_start_error = line[-260:]
             self._set_log(line[-220:], RED)
             if self.dialog is not None and self.dialog.winfo_exists():
                 self._dialog_status(line[-220:], RED)
@@ -495,11 +496,10 @@ class ObserverDashboard:
         self.stop_button.configure(state="disabled")
         if self.dialog is not None and self.dialog.winfo_exists():
             self.start_button.configure(state="normal", text="TENTAR NOVAMENTE")
-            self._dialog_status(
-                "Não foi possível iniciar. Confirma a password OBS, OBS aberto e Aitum ativo. "
-                f"Código de saída: {code}.",
-                RED,
+            detail = self.last_start_error or (
+                "Não foi possível iniciar. Confirma a password OBS, OBS aberto e Aitum ativo."
             )
+            self._dialog_status(f"{detail} (código de saída: {code})", RED)
         else:
             self._set_log(f"Observer terminou (código {code}).", AMBER if code == 0 else RED)
         if self.close_requested:
