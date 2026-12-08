@@ -627,8 +627,9 @@ def queue_clip_batch(
         batched_candidate["event_ids"] = [event_id]
         batched_candidate["event_count"] = 1
         batched_candidate["event_details"] = [detail]
+        event_seen_at = float(candidate.get("last_seen_monotonic", current_time))
         return {
-            "due_at": current_time + quiet_seconds,
+            "due_at": max(current_time, event_seen_at + quiet_seconds),
             "candidate": batched_candidate,
         }, False
 
@@ -651,7 +652,8 @@ def queue_clip_batch(
     if additional_text and additional_text not in existing_text:
         batched_candidate["ocr_text"] = (existing_text + "\n---\n" + additional_text)[-6000:]
 
-    batch["due_at"] = current_time + quiet_seconds
+    event_seen_at = float(candidate.get("last_seen_monotonic", current_time))
+    batch["due_at"] = max(current_time, event_seen_at + quiet_seconds)
     return batch, True
 
 
