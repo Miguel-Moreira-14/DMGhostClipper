@@ -104,7 +104,7 @@ def default_config() -> dict[str, Any]:
             "post_event_seconds": 2.0,
             "minimum_save_gap_seconds": 12.0,
             "max_pending_qwen": 2,
-            "num_ctx": 4096,
+            "num_ctx": 8192,
             "num_predict": 300,
         },
         "storage": {
@@ -195,6 +195,32 @@ def parse_qwen_response(raw: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def should_retry_with_larger_context(
+    status_code: int,
+    error_detail: str,
+    current_num_ctx: int,
+    retry_num_ctx: int = 8192,
+) -> bool:
+    """Retry only explicit Ollama context-size rejections, and only once."""
+    return (
+        status_code == 400
+        and "exceeds the available context size" in (error_detail or "").lower()
+        and current_num_ctx < retry_num_ctx
+    )
+
+
+def ollama_error_detail(response: httpx.Response) -> str:
+    """Return the actionable error text from an Ollama HTTP response."""
+    detail = response.text.strip()
+    try:
+        payload = response.json()
+        if isinstance(payload, dict) and isinstance(payload.get("error"), str):
+            detail = payload["error"]
+    except ValueError:
+        pass
+    return detail or "(Ollama não devolveu detalhes do erro.)"
+
+
 def qwen_review(
     config: dict[str, Any],
     images: list[bytes],
@@ -227,24 +253,36 @@ def qwen_review(
         follow_redirects=False,
     ) as client:
         response = client.post(OLLAMA_URL + "/api/chat", json=body)
+        current_num_ctx = int(body["options"]["num_ctx"])
         if not response.is_success:
-            # Preserve the Ollama error body; HTTPStatusError alone hides the
-            # server's actionable explanation (for example context or schema errors).
-            detail = response.text.strip()
-            try:
-                payload = response.json()
-                if isinstance(payload, dict) and isinstance(payload.get("error"), str):
-                    detail = payload["error"]
-            except ValueError:
-                pass
-            if len(detail) > 1600:
-                detail = detail[:1600] + "... [truncado]"
-            total_image_bytes = sum(len(item) for item in images[:3])
-            raise RuntimeError(
-                f"Ollama HTTP {response.status_code} | modelo={config['ollama']['model']} "
-                f"| imagens={len(encoded)} | tamanho_total={total_image_bytes} bytes "
-                f"| num_ctx={int(config['analysis'].get('num_ctx', 4096))}: {detail}"
-            )
+            detail = ollama_error_detail(response)
+            retry_num_ctx = 8192
+            if should_retry_with_larger_context(
+                response.status_code, detail, current_num_ctx, retry_num_ctx
+            ):
+                print(
+                    f"[OLLAMA] Contexto insuficiente ({current_num_ctx}); "
+                    f"a repetir automaticamente com {retry_num_ctx} tokens.",
+                    flush=True,
+                )
+                body["options"]["num_ctx"] = retry_num_ctx
+                # Retain this setting for all later candidates in this session,
+                # including when the existing local config still has the old 4096 default.
+                config["analysis"]["num_ctx"] = retry_num_ctx
+                response = client.post(OLLAMA_URL + "/api/chat", json=body)
+                current_num_ctx = retry_num_ctx
+                if not response.is_success:
+                    detail = ollama_error_detail(response)
+
+            if not response.is_success:
+                if len(detail) > 1600:
+                    detail = detail[:1600] + "... [truncado]"
+                total_image_bytes = sum(len(item) for item in images[:3])
+                raise RuntimeError(
+                    f"Ollama HTTP {response.status_code} | modelo={config['ollama']['model']} "
+                    f"| imagens={len(encoded)} | tamanho_total={total_image_bytes} bytes "
+                    f"| num_ctx={current_num_ctx}: {detail}"
+                )
         raw = response.json()
     return parse_qwen_response(raw)
 
