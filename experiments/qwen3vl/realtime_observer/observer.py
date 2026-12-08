@@ -98,6 +98,7 @@ def default_config() -> dict[str, Any]:
     return {
         "schema_version": 1,
         "obs": {"url": "ws://127.0.0.1:4455", "source_name": ""},
+        "aitum": {"canvas_width": 1080, "canvas_height": 1920},
         "ollama": {"url": OLLAMA_URL, "model": "qwen3-vl:4b-instruct", "timeout_seconds": 35},
         "capture": {
             "interval_seconds": 1.0,
@@ -134,6 +135,18 @@ def load_config(path: Path) -> dict[str, Any]:
     for section in ("obs", "ollama", "capture", "analysis", "storage"):
         if not isinstance(config.get(section), dict):
             raise ValueError(f"Secção de configuração inválida: {section}.")
+    if "aitum" not in config:
+        config["aitum"] = {"canvas_width": 1080, "canvas_height": 1920}
+    if not isinstance(config.get("aitum"), dict):
+        raise ValueError("Secção de configuração inválida: aitum.")
+    config["aitum"].setdefault("canvas_width", 1080)
+    config["aitum"].setdefault("canvas_height", 1920)
+    aitum_width = int(config["aitum"]["canvas_width"])
+    aitum_height = int(config["aitum"]["canvas_height"])
+    if not (320 <= aitum_width <= 4096 and 240 <= aitum_height <= 4096):
+        raise ValueError("Resolução da canvas Aitum fora dos limites permitidos.")
+    config["aitum"]["canvas_width"] = aitum_width
+    config["aitum"]["canvas_height"] = aitum_height
     if not config["obs"].get("source_name"):
         raise ValueError("Não foi escolhida uma fonte OBS. Executa configure.ps1.")
     if config["ollama"].get("url") != OLLAMA_URL:
@@ -587,25 +600,38 @@ def request_aitum_clip(
     obs: ObsWebSocket,
     candidate: dict[str, Any],
     run_dir: Path,
+    aitum_config: dict[str, Any],
     saved_during_shutdown: bool = False,
 ) -> None:
-    """Ask Aitum Vertical to save its configured Backtrack buffer."""
-    status = obs.get_aitum_status()
+    """Ask Aitum Vertical to save Backtrack from the configured canvas."""
+    width = int(aitum_config["canvas_width"])
+    height = int(aitum_config["canvas_height"])
+    status = obs.get_aitum_status(width, height)
+    if status.get("success") is not True:
+        raise RuntimeError(
+            f"O Aitum não encontrou a canvas {width}x{height}. "
+            "Confirma a resolução Aitum em config.json."
+        )
     if status.get("backtrack") is not True:
         raise RuntimeError(
-            "O Backtrack do Aitum Vertical não está ativo. "
+            f"O Backtrack Aitum da canvas {width}x{height} não está ativo. "
             "Ativa o Backtrack no painel Aitum Vertical e confirma que está a correr."
         )
 
-    response = obs.save_aitum_backtrack()
+    response = obs.save_aitum_backtrack(width, height)
+    if response.get("success") is not True:
+        raise RuntimeError("O Aitum não aceitou o pedido para guardar Backtrack.")
+
     record = {
         "event_id": candidate["event_id"],
         "decision": "save_clip",
-        # The vendor API acknowledges the save request, but does not return
-        # the final media path or a completion event.
+        # Aitum's vendor API acknowledges the canvas invocation, not the
+        # completion/path of the resulting media file.
         "clip_saved": None,
-        "clip_save_requested": response.get("success") is True,
+        "clip_save_requested": True,
         "clip_save_backend": "aitum_vertical_backtrack",
+        "aitum_canvas_width": width,
+        "aitum_canvas_height": height,
         "saved_replay_path": None,
         "visual_confirmation": False,
         "kill_confirmed": False,
@@ -613,8 +639,8 @@ def request_aitum_clip(
     }
     write_jsonl(run_dir / "events.jsonl", record)
     print(
-        "[CLIP AITUM] Pedido aceite pelo Aitum Vertical. "
-        "Confirma o ficheiro na pasta Backtrack Recording Path.",
+        f"[CLIP AITUM] Pedido enviado à canvas {width}x{height}. "
+        "Confirma o MP4 na pasta Backtrack Recording Path.",
         flush=True,
     )
 
@@ -819,9 +845,14 @@ def doctor(config_path: Path, password: str) -> int:
             print("[OBS NORMAL] Replay Buffer indisponível (não é usado para os clips Aitum).")
         try:
             aitum_version = obs.get_aitum_version()
-            aitum_status = obs.get_aitum_status()
+            aitum_width = int(config["aitum"]["canvas_width"])
+            aitum_height = int(config["aitum"]["canvas_height"])
+            aitum_status = obs.get_aitum_status(aitum_width, aitum_height)
             backtrack_state = "ativo" if aitum_status.get("backtrack") is True else "inativo"
-            print(f"Aitum Vertical {aitum_version} | Backtrack {backtrack_state}")
+            print(
+                f"Aitum Vertical {aitum_version} | Canvas {aitum_width}x{aitum_height} "
+                f"| Backtrack {backtrack_state}"
+            )
             if not version_at_least(aitum_version, (1, 6, 7)):
                 print("AVISO: para OBS 33, atualiza o Aitum Vertical para 1.6.7 ou superior (correção de Backtrack).")
         except Exception as exc:
@@ -900,10 +931,15 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
 
         try:
             aitum_version = obs.get_aitum_version()
-            aitum_status = obs.get_aitum_status()
-            backtrack_active = aitum_status.get("backtrack") is True
+            aitum_width = int(config["aitum"]["canvas_width"])
+            aitum_height = int(config["aitum"]["canvas_height"])
+            aitum_status = obs.get_aitum_status(aitum_width, aitum_height)
+            backtrack_active = (
+                aitum_status.get("success") is True
+                and aitum_status.get("backtrack") is True
+            )
             print(
-                f"[AITUM] Vertical {aitum_version} | "
+                f"[AITUM] Vertical {aitum_version} | Canvas {aitum_width}x{aitum_height} | "
                 f"Backtrack {'ativo' if backtrack_active else 'inativo'}."
             )
             if not version_at_least(aitum_version, (1, 6, 7)):
@@ -1040,7 +1076,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     print("[OBS] Replay omitido: intervalo mínimo entre clips.", flush=True)
                     continue
                 try:
-                    request_aitum_clip(obs, item[1], run_dir)
+                    request_aitum_clip(obs, item[1], run_dir, config["aitum"])
                     last_saved_at = now
                 except Exception as exc:
                     print(f"[ERRO AITUM] Não foi possível guardar Backtrack: {exc}", flush=True)
@@ -1113,7 +1149,9 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 })
                 continue
             try:
-                request_aitum_clip(obs, candidate, run_dir, saved_during_shutdown=True)
+                request_aitum_clip(
+                    obs, candidate, run_dir, config["aitum"], saved_during_shutdown=True
+                )
                 last_saved_at = time.monotonic()
             except Exception as exc:
                 write_jsonl(run_dir / "events.jsonl", {
