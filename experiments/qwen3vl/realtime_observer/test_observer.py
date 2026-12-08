@@ -6,6 +6,7 @@ from observer import (
     detect_hud_signals,
     normalize_hud_text,
     parse_qwen_response,
+    prepare_qwen_images,
     should_retry_with_larger_context,
     default_config,
     load_config,
@@ -21,6 +22,32 @@ def raw_response(payload, done_reason="stop"):
 
 
 class RealtimeObserverTests(unittest.TestCase):
+    def test_qwen_image_preparation_sends_one_resized_frame(self):
+        import base64
+        from io import BytesIO
+        from PIL import Image
+
+        frames = []
+        for color in ("red", "blue", "green"):
+            buffer = BytesIO()
+            Image.new("RGB", (1600, 900), color=color).save(buffer, format="JPEG")
+            frames.append(buffer.getvalue())
+
+        originals = list(frames)
+        prepared, encoded = prepare_qwen_images(
+            frames, max_images=1, max_width=1280, max_height=720, quality=78
+        )
+
+        self.assertEqual(len(prepared), 1)
+        self.assertEqual(len(encoded), 1)
+        with Image.open(BytesIO(base64.b64decode(encoded[0]))) as result:
+            self.assertEqual(result.size, (1280, 720))
+        self.assertEqual(frames, originals)
+
+    def test_qwen_image_preparation_rejects_invalid_limits(self):
+        with self.assertRaises(ValueError):
+            prepare_qwen_images([b"image"], max_images=0)
+
     def test_default_context_is_8192(self):
         self.assertEqual(default_config()["analysis"]["num_ctx"], 8192)
 
