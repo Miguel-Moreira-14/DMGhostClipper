@@ -78,7 +78,7 @@ PROMPT = """És um analista de highlights de Call of Duty Warzone.
 A imagem é uma folha de contacto 2x2 do mesmo vídeo: lê as quatro células por linhas, da esquerda para a direita. Cada célula contém um ID e o tempo relativo.
 As amostras mostram a região de jogo escolhida; no modo bottom-half, a metade superior com a webcam foi removida para tornar o HUD e a acção maiores.
 O mapa inclui texto detectado pelo Windows OCR local. Usa-o como pista e confirma, sempre que possível, que é coerente com a imagem.
-Escolhe até 3 momentos com evidência visível: ELIMINATION/ELIMINATED, DOUBLE KILL, TRIPLE KILL, SQUAD WIPE, VICTORY, HEADSHOT ou combate excepcionalmente intenso.
+Escolhe até 3 momentos com evidência visível: ELIMINATION/ELIMINATED, 2ND/3RD/4TH KILL, DOUBLE KILL, TRIPLE KILL, SQUAD WIPE, VICTORY, HEADSHOT ou combate excepcionalmente intenso.
 Quando o HUD mostra claramente uma eliminação, não a ignores por ser uma imagem estática. Uma indicação HEADSHOT ELIMINATION é evidência de eliminação; ONE SHOT ONE KILL e LONGSHOT são indicadores de apoio.
 Não escolhas apenas corrida, mira, loot, explosões genéricas ou tiros sem evidência de resultado.
 ENEMY DOWN/DOWNED significa apenas derrube, nunca eliminação confirmada. Não inventes kills, nomes, contadores, texto HUD ou resultados.
@@ -174,8 +174,7 @@ class WindowsOCR:
             # kill counter ("2ND/3RD/4TH KILL") is lower and near the centre.
             # Enlarge a broad ROI containing both rather than cropping the
             # lower kill counter out of the OCR pass.
-            x0, y0 = int(width * 0.35), int(height * 0.12)
-            x1, y1 = int(width * 0.99), int(height * 0.96)
+            x0, y0, x1, y1 = hud_focus_box(width, height)
             focus = full.crop((x0, y0, x1, y1))
             focus = ImageOps.autocontrast(focus, cutoff=1)
             focus = ImageEnhance.Contrast(focus).enhance(1.4)
@@ -223,6 +222,14 @@ class WindowsOCR:
         reader = getattr(self, "_reader", None)
         if reader:
             reader.join(timeout=1)
+
+
+def hud_focus_box(width: int, height: int) -> tuple[int, int, int, int]:
+    """Crop both the top-right kill medal and the lower-centre ordinal kill counter."""
+    return (
+        int(width * 0.35), int(height * 0.12),
+        int(width * 0.99), int(height * 0.96),
+    )
 
 
 def detect_hud_signals(text: str) -> list[str]:
