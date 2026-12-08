@@ -20,8 +20,12 @@
     "post_event_seconds": 2,
     "minimum_save_gap_seconds": 12,
     "max_pending_qwen": 2,
-    "num_ctx": 8192,
-    "num_predict": 300
+    "num_ctx": 4096,
+    "num_predict": 192,
+    "qwen_max_images": 1,
+    "qwen_image_max_width": 1280,
+    "qwen_image_max_height": 720,
+    "qwen_image_quality": 78
   },
   "storage": {
     "directory": "%USERPROFILE%\\Videos\\DMGhostClipperObserver"
