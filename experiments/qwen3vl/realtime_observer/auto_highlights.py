@@ -430,17 +430,17 @@ def compact_retry_schema() -> dict[str, Any]:
 
 
 def ask_qwen(model: str, sheet: Path, frames: list[Frame], timeout: int) -> dict[str, Any]:
-    mapping = "\\n".join(
+    mapping = "\n".join(
         f"{f.id} = {f.seconds:.3f}s | OCR local: {' '.join(f.ocr_text.split())[:180] or '(sem texto)'}"
         for f in frames
     )
-    prompt = PROMPT + "\\n\\nMAPA E OCR LOCAL:\\n" + mapping
+    prompt = PROMPT + "\n\nMAPA E OCR LOCAL:\n" + mapping
     image_b64 = base64.b64encode(sheet.read_bytes()).decode("ascii")
     attempts = [
         (SCHEMA, prompt, 600),
         (
             compact_retry_schema(),
-            prompt + "\\n\\nREPETIÇÃO: devolve no máximo 2 momentos. Usa frases muito curtas, "
+            prompt + "\n\nREPETIÇÃO: devolve no máximo 2 momentos. Usa frases muito curtas, "
                     "até 12 palavras em reason e visible_evidence. Não acrescentes explicações.",
             900,
         ),
