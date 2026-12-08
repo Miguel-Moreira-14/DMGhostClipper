@@ -14,7 +14,7 @@ from tkinter import messagebox
 
 
 HERE = Path(__file__).resolve().parent
-PROJECT_ROOT = HERE.parents[3]
+PROJECT_ROOT = HERE.parents[2]
 OBSERVER = HERE / "observer.py"
 PYTHON = HERE / ".venv" / "Scripts" / "python.exe"
 CONFIG = Path(os.environ.get("APPDATA", str(Path.home()))) / "DMGhostClipperObserver" / "config.json"
@@ -464,7 +464,7 @@ class ObserverDashboard:
         self._label(card, meta, 8, MUTED, bg=card_bg).pack(anchor="w")
         children = self.feed_inner.winfo_children()
         while len(children) > 30:
-            children[-1].destroy()
+            children[0].destroy()
             children = self.feed_inner.winfo_children()
         self.event_total.configure(text=f"{len(children)} eventos")
         self.feed_canvas.update_idletasks()
