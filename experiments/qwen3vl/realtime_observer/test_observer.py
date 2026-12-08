@@ -30,44 +30,62 @@ class RealtimeObserverTests(unittest.TestCase):
         self.assertTrue(version_at_least("1.6.7", (1, 6, 7)))
         self.assertFalse(version_at_least("1.6.6", (1, 6, 7)))
 
-    def test_aitum_clip_request_uses_active_backtrack_and_logs_acknowledgement(self):
+    def test_aitum_clip_request_targets_canvas_and_logs_acknowledgement(self):
         import json
         import tempfile
         from pathlib import Path
 
         class FakeAitum:
-            def get_aitum_status(self):
+            def __init__(self):
+                self.status_dimensions = None
+                self.save_dimensions = None
+
+            def get_aitum_status(self, width, height):
+                self.status_dimensions = (width, height)
                 return {"success": True, "backtrack": True}
 
-            def save_aitum_backtrack(self):
+            def save_aitum_backtrack(self, width, height):
+                self.save_dimensions = (width, height)
                 return {"success": True}
 
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             candidate = {"event_id": "EVT-AITUM-01"}
-            request_aitum_clip(FakeAitum(), candidate, root)
+            fake = FakeAitum()
+            aitum_config = {"canvas_width": 1080, "canvas_height": 1920}
+            request_aitum_clip(fake, candidate, root, aitum_config)
             record = json.loads((root / "events.jsonl").read_text(encoding="utf-8").strip())
 
+        self.assertEqual(fake.status_dimensions, (1080, 1920))
+        self.assertEqual(fake.save_dimensions, (1080, 1920))
         self.assertTrue(record["clip_save_requested"])
         self.assertIsNone(record["clip_saved"])
         self.assertEqual(record["clip_save_backend"], "aitum_vertical_backtrack")
+        self.assertEqual(record["aitum_canvas_width"], 1080)
+        self.assertEqual(record["aitum_canvas_height"], 1920)
 
     def test_aitum_clip_request_refuses_inactive_backtrack(self):
         import tempfile
         from pathlib import Path
 
         class FakeAitum:
-            def get_aitum_status(self):
+            def get_aitum_status(self, width, height):
+                self.dimensions = (width, height)
                 return {"success": True, "backtrack": False}
 
-            def save_aitum_backtrack(self):
+            def save_aitum_backtrack(self, width, height):
                 raise AssertionError("Não devia pedir para guardar com o buffer inativo.")
 
         with tempfile.TemporaryDirectory() as folder:
+            fake = FakeAitum()
             with self.assertRaisesRegex(RuntimeError, "Backtrack.*não está ativo"):
                 request_aitum_clip(
-                    FakeAitum(), {"event_id": "EVT-AITUM-02"}, Path(folder)
+                    fake,
+                    {"event_id": "EVT-AITUM-02"},
+                    Path(folder),
+                    {"canvas_width": 1080, "canvas_height": 1920},
                 )
+            self.assertEqual(fake.dimensions, (1080, 1920))
 
     def test_enemy_downed_hud_signal_directly_recommends_clip(self):
         result = hud_trigger_result({
@@ -128,6 +146,8 @@ class RealtimeObserverTests(unittest.TestCase):
         self.assertEqual(config["analysis"]["qwen_max_images"], 1)
         self.assertEqual(config["analysis"]["max_pending_qwen"], 1)
         self.assertEqual(config["capture"]["interval_seconds"], 1.0)
+        self.assertEqual(config["aitum"]["canvas_width"], 1080)
+        self.assertEqual(config["aitum"]["canvas_height"], 1920)
 
     def test_context_limit_error_triggers_single_larger_context_retry(self):
         detail = "request (5798 tokens) exceeds the available context size (4096 tokens)"
@@ -223,6 +243,20 @@ class RealtimeObserverTests(unittest.TestCase):
         config = default_config()
         self.assertEqual(config["ollama"]["url"], "http://127.0.0.1:11434")
         self.assertEqual(config["obs"]["url"], "ws://127.0.0.1:4455")
+
+    def test_legacy_config_gets_default_aitum_canvas(self):
+        import tempfile
+        from pathlib import Path
+
+        config = default_config()
+        config["obs"]["source_name"] = "Captura de monitor"
+        del config["aitum"]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "config.json"
+            path.write_text(json.dumps(config), encoding="utf-8")
+            loaded = load_config(path)
+        self.assertEqual(loaded["aitum"]["canvas_width"], 1080)
+        self.assertEqual(loaded["aitum"]["canvas_height"], 1920)
 
     def test_load_config_rejects_remote_ollama(self):
         config = default_config()
