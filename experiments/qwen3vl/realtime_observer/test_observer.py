@@ -14,6 +14,7 @@ from observer import (
     persist_candidate_images,
     request_aitum_clip,
     version_at_least,
+    auto_save_enabled,
 )
 
 
@@ -25,6 +26,10 @@ def raw_response(payload, done_reason="stop"):
 
 
 class RealtimeObserverTests(unittest.TestCase):
+    def test_auto_save_is_default_and_observe_only_is_explicit_opt_out(self):
+        self.assertTrue(auto_save_enabled(observe_only=False))
+        self.assertFalse(auto_save_enabled(observe_only=True))
+
     def test_aitum_obs33_compatible_version_check(self):
         self.assertTrue(version_at_least("1.6.8", (1, 6, 7)))
         self.assertTrue(version_at_least("1.6.7", (1, 6, 7)))
