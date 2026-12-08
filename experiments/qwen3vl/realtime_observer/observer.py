@@ -9,7 +9,6 @@ import os
 import re
 import shutil
 import sys
-import tempfile
 import threading
 import time
 import uuid
@@ -392,13 +391,30 @@ def capture_ocr(
         int(capture_config.get("image_height", 900)),
         int(capture_config.get("image_quality", 82)),
     )
-    dimensions = image_dimensions(image_data)
-    temp_image.write_bytes(image_data)
-    ocr_result = worker.request({
-        "path": str(temp_image.resolve()),
-        "regions": [{"name": "full_frame", "x": 0, "y": 0, "w": 1, "h": 1}],
-        "details": False,
-    })
+    try:
+        dimensions = image_dimensions(image_data)
+    except Exception as exc:
+        raise RuntimeError(f"A imagem recebida do OBS não é válida: {exc}") from exc
+
+    try:
+        temp_image.parent.mkdir(parents=True, exist_ok=True)
+        temp_image.write_bytes(image_data)
+    except OSError as exc:
+        raise RuntimeError(
+            f"Não foi possível escrever a imagem temporária em {temp_image}: {exc}"
+        ) from exc
+
+    try:
+        ocr_result = worker.request({
+            "path": str(temp_image.resolve()),
+            "regions": [{"name": "full_frame", "x": 0, "y": 0, "w": 1, "h": 1}],
+            "details": False,
+        })
+    except Exception as exc:
+        raise RuntimeError(
+            f"O Windows OCR não conseguiu abrir/processar {temp_image}: {exc}"
+        ) from exc
+
     return image_data, extract_ocr_text(ocr_result), dimensions
 
 
@@ -685,7 +701,11 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
         else:
             print("[OBS] Modo de observação: o Replay Buffer não foi consultado nem alterado.")
 
-        temp_dir = Path(tempfile.mkdtemp(prefix="dmghost-observer-"))
+        # Keep the transient OCR image inside this session folder instead of
+        # the global Windows TEMP directory. The session folder is already
+        # created and verified by create_event_directory().
+        temp_dir = run_dir / "_ocr-temp"
+        temp_dir.mkdir(parents=True, exist_ok=True)
         temp_image = temp_dir / "current-frame.jpg"
         print(
             f"\nA observar a cada {interval:.2f}s. "
