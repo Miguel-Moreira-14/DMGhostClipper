@@ -85,7 +85,7 @@ Responde exclusivamente no JSON exigido, em português de Portugal."""
 
 
 def version_at_least(version: str, minimum: tuple[int, int, int]) -> bool:
-    numbers = [int(item) for item in re.findall(r"\\d+", version or "")]
+    numbers = [int(item) for item in re.findall(r"\d+", version or "")]
     padded = (numbers + [0, 0, 0])[:3]
     return tuple(padded) >= minimum
 
