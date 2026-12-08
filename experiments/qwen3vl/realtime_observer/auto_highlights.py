@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
 
 OLLAMA = "http://127.0.0.1:11434"
 MODEL = "qwen3-vl:4b-instruct"
@@ -160,9 +160,35 @@ class WindowsOCR:
         return result
 
     def recognize(self, image_path: Path) -> str:
+        # Keep the complete gameplay frame, but also enlarge the usual Warzone
+        # medal/kill-notification area. This helps OCR read small HUD lettering.
+        from io import BytesIO
+
+        with Image.open(image_path) as source:
+            full = source.convert("RGB")
+            width, height = full.size
+            x0, y0 = int(width * 0.28), int(height * 0.05)
+            x1, y1 = width, int(height * 0.62)
+            focus = full.crop((x0, y0, x1, y1))
+            focus = ImageOps.autocontrast(focus, cutoff=1)
+            focus = ImageEnhance.Contrast(focus).enhance(1.4)
+            focus = ImageEnhance.Sharpness(focus).enhance(1.8)
+            focus = focus.resize(
+                (focus.width * 2, focus.height * 2),
+                Image.Resampling.LANCZOS,
+            )
+            canvas = Image.new(
+                "RGB", (max(width, focus.width), height + focus.height), "black"
+            )
+            canvas.paste(full, (0, 0))
+            canvas.paste(focus, (0, height))
+            buffer = BytesIO()
+            canvas.save(buffer, format="JPEG", quality=94, optimize=True)
+            image_bytes = buffer.getvalue()
+
         payload = {
-            "image_base64": base64.b64encode(image_path.read_bytes()).decode("ascii"),
-            "regions": [{"name": "gameplay", "x": 0, "y": 0, "w": 1, "h": 1}],
+            "image_base64": base64.b64encode(image_bytes).decode("ascii"),
+            "regions": [{"name": "full_and_enlarged_hud", "x": 0, "y": 0, "w": 1, "h": 1}],
             "details": False,
         }
         result = self._request(payload)
@@ -478,7 +504,7 @@ def serialize(p: Pick) -> dict[str, Any]:
 def analyze(
     input_dir: Path, output_dir: Path, model: str, interval: float, before: float,
     after: float, minimum: int, maximum: int, timeout: int,
-    names: list[str] | None = None, qwen_every: float = 4.0,
+    names: list[str] | None = None, qwen_every: float = 1.0,
     gameplay_region: str = "bottom-half",
 ) -> dict[str, Any]:
     ffmpeg, ffprobe = tools()
@@ -555,10 +581,20 @@ def analyze(
                 raise RuntimeError(f"O ficheiro mudou durante a análise; ignorado: {source.name}")
             picks = merge_overlaps(picks)
             all_picks.extend(picks)
+            ocr_samples = [
+                {
+                    "frame_id": frame.id,
+                    "time_seconds": frame.seconds,
+                    "text": " ".join(frame.ocr_text.split())[:400],
+                    "signals": detect_hud_signals(frame.ocr_text),
+                }
+                for frame in frames
+            ]
             video_reports.append({
                 "file": str(source), "metadata": metadata,
                 "samples": len(frames), "qwen_samples": len(qwen_frames),
                 "ocr_engine": ocr.language,
+                "ocr_samples": ocr_samples,
                 "ocr_detections": detections,
                 "sheets": sheet_reports,
                 "merged_candidates": [serialize(p) for p in picks],
@@ -600,7 +636,7 @@ def main() -> int:
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--interval", type=float, default=1.0,
                         help="Intervalo de análise Windows OCR (segundos).")
-    parser.add_argument("--qwen-every-seconds", type=float, default=4.0,
+    parser.add_argument("--qwen-every-seconds", type=float, default=1.0,
                         help="Envia ao Qwen uma amostra a cada N segundos.")
     parser.add_argument("--gameplay-region", choices=("bottom-half", "full"), default="bottom-half",
                         help="Usa a metade inferior (gameplay) ou o fotograma completo.")
