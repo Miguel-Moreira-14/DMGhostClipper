@@ -13,7 +13,7 @@ Este módulo é autónomo e não importa a aplicação de produção, não abre 
 5. Sinais explícitos do HUD (ENEMY DOWNED, ENEMY KILLED, ELIMINATION, DOUBLE KILL, TRIPLE KILL, SQUAD WIPE e VICTORY) recomendam diretamente um clip; o Qwen não pode vetar estes sinais.
 6. Só chama o Qwen para candidatos ambíguos, como HEADSHOT sem uma mensagem explícita de evento. Envia-lhe uma imagem reduzida, no máximo 1280×720, e uma resposta curta.
    - O contexto inicial é 4096 tokens. Só é aumentado temporariamente para 8192 se o Ollama devolver explicitamente um erro de limite de contexto.
-7. No modo automático, quando o HUD ou o Qwen recomenda um clip, espera o período pós-acontecimento e pede ao Aitum Vertical para guardar o Backtrack vertical.
+7. No modo automático, agrupa os eventos aprovados numa única janela: espera 10 segundos sem novos eventos e reinicia a contagem sempre que deteta outro. No fim da janela envia um único pedido ao Aitum Vertical, evitando um ficheiro por cada derrube/kill próxima.
 8. Regista cada candidato, a decisão, a origem da decisão, a incerteza e o resultado do pedido de gravação em JSONL.
 
 **Limites importantes desta primeira versão:** a deteção é acionada por texto HUD. Não promete detetar todos os momentos visuais (clutch, jogadas engraçadas ou combates sem texto). O Qwen é conservador, mas pode errar. Os sinais explícitos do HUD são tratados como eventos de clip por regra determinística; enemy_downed nunca é convertido em kill confirmada. O sistema não confirma identidade do alvo nem contagem de kills.
@@ -22,7 +22,7 @@ Este módulo é autónomo e não importa a aplicação de produção, não abre 
 
 - A imagem enviada à IA é um screenshot separado da fonte OBS. Não altera a imagem apresentada no monitor nem reencoda a gravação do jogo.
 - Os screenshots de análise são enviados diretamente do Python para o Windows OCR através de memória (Base64 + stream WinRT), sem criar ficheiros temporários no disco. Os frames dos candidatos enviados ao Qwen são guardados apenas localmente para auditoria.
-- Os clips automáticos são pedidos ao Backtrack do Aitum Vertical através do vendor API local do OBS WebSocket, indicando explicitamente a largura e altura da canvas alvo. A predefinição é 1080×1920, que é também a resolução por defeito do plugin; altera `aitum.canvas_width` e `aitum.canvas_height` no ficheiro de configuração se a tua canvas usar outra resolução.
+- Os clips automáticos são pedidos ao Backtrack do Aitum Vertical através do vendor API local do OBS WebSocket, indicando explicitamente a largura e altura da canvas alvo. Vários eventos detetados antes de terminar a janela de 10 segundos sem atividade são agrupados num único pedido/clip; cada novo evento reinicia a contagem. A predefinição é 1080×1920, que é também a resolução por defeito do plugin; altera `aitum.canvas_width` e `aitum.canvas_height` no ficheiro de configuração se a tua canvas usar outra resolução.
 - O Aitum responde se aceitou o pedido, mas a API atual não devolve o caminho final nem uma confirmação de conclusão do ficheiro. O observador regista o pedido aceite; confirma o MP4 na pasta definida em Backtrack Recording Path.
 - O perfil de baixo impacto limita a captura a 1280×720, qualidade JPEG 78 e 1 screenshot/s. O Qwen recebe no máximo uma imagem reduzida por candidato, contexto até 4096 tokens e resposta curta; só existe um pedido Qwen pendente de cada vez.
 - Os três frames originais do candidato continuam guardados localmente para auditoria, sem serem enviados todos ao Qwen.
@@ -88,7 +88,7 @@ Executa:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\realtime_observer\start.ps1'
 ```
 
-Este é o modo normal: **a gravação automática fica ativa por defeito e não é pedida uma segunda confirmação GUARDAR**. Só é pedida a palavra-passe WebSocket. Os eventos reconhecidos pelo HUD e os candidatos aprovados pelo Qwen são enviados ao Backtrack do Aitum.
+Este é o modo normal: **a gravação automática fica ativa por defeito e não é pedida uma segunda confirmação GUARDAR**. Só é pedida a palavra-passe WebSocket. Quando é aprovado um evento, começa uma janela de 10 segundos sem novos eventos; cada novo evento aprovado reinicia a contagem. Quando passam 10 segundos sem novos eventos, é enviado um único pedido ao Aitum para o conjunto de eventos acumulados.
 
 O Backtrack do Aitum tem de estar ativo antes de iniciar. O observador verifica o estado através do vendor API e recusa guardar se o buffer não estiver ativo. Não inicia nem para o Backtrack automaticamente.
 
@@ -127,7 +127,7 @@ A primeira versão guarda um rasto de evidências e decisões, mas **não altera
 - Windows OCR sem inglês: instala English (United States) em Settings → Time & language → Language & region → Language options → Basic typing / Optical character recognition, quando disponível.
 - Aitum Vertical não detetado: confirma que o plugin está ativo e que o OBS WebSocket está ligado; o diagnóstico mostra a versão.
 - Backtrack inativo: ativa o Backtrack nas definições do Aitum e confirma que a sua condição de arranque está satisfeita (Always on ou gravação/transmissão ativa).
-- Clip Aitum não aparece: confirma a pasta Backtrack Recording Path e a duração Backtrack Recording Length nas definições do Aitum.
+- Clip Aitum não aparece: confirma a pasta Backtrack Recording Path e a duração Backtrack Recording Length nas definições do Aitum. O pedido só é enviado após 10 segundos sem novos eventos; novos eventos reiniciam esta contagem.
 
 ## Segurança / isolamento
 
