@@ -13,6 +13,7 @@ from observer import (
     load_config,
     persist_candidate_images,
     request_aitum_clip,
+    version_at_least,
 )
 
 
@@ -24,6 +25,11 @@ def raw_response(payload, done_reason="stop"):
 
 
 class RealtimeObserverTests(unittest.TestCase):
+    def test_aitum_obs33_compatible_version_check(self):
+        self.assertTrue(version_at_least("1.6.8", (1, 6, 7)))
+        self.assertTrue(version_at_least("1.6.7", (1, 6, 7)))
+        self.assertFalse(version_at_least("1.6.6", (1, 6, 7)))
+
     def test_aitum_clip_request_uses_active_backtrack_and_logs_acknowledgement(self):
         import json
         import tempfile
