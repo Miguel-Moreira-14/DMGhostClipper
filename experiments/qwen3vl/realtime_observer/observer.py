@@ -108,8 +108,7 @@ def default_config() -> dict[str, Any]:
         },
         "analysis": {
             "candidate_group_gap_seconds": 2.5,
-            "post_event_seconds": 2.0,
-            "minimum_save_gap_seconds": 12.0,
+            "clip_quiet_seconds": 10.0,
             "max_pending_qwen": 1,
             "num_ctx": 4096,
             "num_predict": 128,
@@ -135,6 +134,11 @@ def load_config(path: Path) -> dict[str, Any]:
     for section in ("obs", "ollama", "capture", "analysis", "storage"):
         if not isinstance(config.get(section), dict):
             raise ValueError(f"Secção de configuração inválida: {section}.")
+    config["analysis"].setdefault("clip_quiet_seconds", 10.0)
+    quiet_seconds = float(config["analysis"]["clip_quiet_seconds"])
+    if not (1.0 <= quiet_seconds <= 60.0):
+        raise ValueError("analysis.clip_quiet_seconds tem de estar entre 1 e 60 segundos.")
+    config["analysis"]["clip_quiet_seconds"] = quiet_seconds
     if "aitum" not in config:
         config["aitum"] = {"canvas_width": 1080, "canvas_height": 1920}
     if not isinstance(config.get("aitum"), dict):
@@ -596,6 +600,76 @@ def log_candidate_result(
         print("[AVISO] O Qwen aprovou, mas o OBS não devolveu o caminho do replay.", flush=True)
 
 
+def queue_clip_batch(
+    batch: dict[str, Any] | None,
+    candidate: dict[str, Any],
+    qwen_result: dict[str, Any],
+    quiet_seconds: float,
+    now: float | None = None,
+) -> tuple[dict[str, Any], bool]:
+    """Collect approved events into one clip request; each new event resets the quiet timer."""
+    quiet_seconds = float(quiet_seconds)
+    if not (1.0 <= quiet_seconds <= 60.0):
+        raise ValueError("A janela de agrupamento tem de estar entre 1 e 60 segundos.")
+    current_time = time.monotonic() if now is None else float(now)
+    event_id = str(candidate["event_id"])
+    detail = {
+        "event_id": event_id,
+        "observed_at": candidate.get("observed_at"),
+        "signals": list(candidate.get("signals", [])),
+        "decision_source": candidate.get("decision_source", "qwen"),
+        "category": qwen_result.get("category"),
+        "event_summary": qwen_result.get("event_summary", ""),
+    }
+
+    if batch is None:
+        batched_candidate = dict(candidate)
+        batched_candidate["event_ids"] = [event_id]
+        batched_candidate["event_count"] = 1
+        batched_candidate["event_details"] = [detail]
+        return {
+            "due_at": current_time + quiet_seconds,
+            "candidate": batched_candidate,
+        }, False
+
+    batched_candidate = batch["candidate"]
+    event_ids = list(batched_candidate.get("event_ids", []))
+    if event_id in event_ids:
+        return batch, False
+
+    event_ids.append(event_id)
+    details = list(batched_candidate.get("event_details", []))
+    details.append(detail)
+    batched_candidate["event_ids"] = event_ids
+    batched_candidate["event_count"] = len(event_ids)
+    batched_candidate["event_details"] = details
+    batched_candidate["signals"] = sorted(
+        set(batched_candidate.get("signals", [])).union(candidate.get("signals", []))
+    )
+    additional_text = str(candidate.get("ocr_text", "")).strip()
+    existing_text = str(batched_candidate.get("ocr_text", ""))
+    if additional_text and additional_text not in existing_text:
+        batched_candidate["ocr_text"] = (existing_text + "\\n---\\n" + additional_text)[-6000:]
+
+    batch["due_at"] = current_time + quiet_seconds
+    return batch, True
+
+
+def clip_batch_is_ready(
+    batch: dict[str, Any] | None,
+    now: float,
+    has_active_candidate: bool,
+    pending_analysis_count: int,
+) -> bool:
+    """Do not flush while another visible or unreviewed candidate could join the batch."""
+    return (
+        batch is not None
+        and float(now) >= float(batch["due_at"])
+        and not has_active_candidate
+        and pending_analysis_count == 0
+    )
+
+
 def request_aitum_clip(
     obs: ObsWebSocket,
     candidate: dict[str, Any],
@@ -622,8 +696,13 @@ def request_aitum_clip(
     if response.get("success") is not True:
         raise RuntimeError("O Aitum não aceitou o pedido para guardar Backtrack.")
 
+    event_ids = list(candidate.get("event_ids") or [candidate["event_id"]])
+    event_details = list(candidate.get("event_details") or [])
     record = {
         "event_id": candidate["event_id"],
+        "event_ids": event_ids,
+        "event_count": len(event_ids),
+        "event_details": event_details,
         "decision": "save_clip",
         # Aitum's vendor API acknowledges the canvas invocation, not the
         # completion/path of the resulting media file.
@@ -639,8 +718,8 @@ def request_aitum_clip(
     }
     write_jsonl(run_dir / "events.jsonl", record)
     print(
-        f"[CLIP AITUM] Pedido enviado à canvas {width}x{height}. "
-        "Confirma o MP4 na pasta Backtrack Recording Path.",
+        f"[CLIP AITUM] Pedido único para {len(event_ids)} evento(s) "
+        f"na canvas {width}x{height}. Confirma o MP4 na pasta Backtrack Recording Path.",
         flush=True,
     )
 
@@ -886,11 +965,10 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
 
     obs = ObsWebSocket(config["obs"]["url"], password, timeout=10)
     worker: WindowsOCR | None = None
-    last_saved_at = 0.0
     active_candidate: dict[str, Any] | None = None
     run_started = time.monotonic()
     pending: list[tuple[Future[dict[str, Any]], dict[str, Any]]] = []
-    scheduled_saves: list[tuple[float, dict[str, Any], dict[str, Any]]] = []
+    scheduled_save: dict[str, Any] | None = None
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="qwen-review")
     frame_history: deque[bytes] = deque(maxlen=3)
     interval = max(float(config["capture"]["interval_seconds"]), 1.0)
@@ -1051,37 +1129,46 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 try:
                     qwen_result = future.result()
                     if auto_save and qwen_result.get("decision") == "save_clip":
-                        due = time.monotonic() + float(
-                            config["analysis"]["post_event_seconds"]
+                        quiet_seconds = float(config["analysis"]["clip_quiet_seconds"])
+                        scheduled_save, merged = queue_clip_batch(
+                            scheduled_save, candidate, qwen_result, quiet_seconds
                         )
-                        scheduled_saves.append((due, candidate, qwen_result))
+                        event_count = scheduled_save["candidate"]["event_count"]
+                        if merged:
+                            print(
+                                f"[CLIP AGRUPADO] {event_count} eventos; "
+                                f"janela reiniciada para {quiet_seconds:.0f}s sem novos eventos.",
+                                flush=True,
+                            )
+                        else:
+                            print(
+                                f"[CLIP PENDENTE] A aguardar {quiet_seconds:.0f}s sem novos eventos.",
+                                flush=True,
+                            )
                 except Exception as exc:
                     error = str(exc)
                 log_candidate_result(
                     run_dir, candidate, qwen_result, error, auto_save, saved_path
                 )
 
-            due_saves = [item for item in scheduled_saves if item[0] <= now]
-            for item in due_saves:
-                scheduled_saves.remove(item)
-                if now - last_saved_at < float(config["analysis"]["minimum_save_gap_seconds"]):
-                    write_jsonl(run_dir / "events.jsonl", {
-                        "event_id": item[1]["event_id"],
-                        "decision": "save_clip",
-                        "clip_saved": False,
-                        "qwen_error": "Replay omitido pelo intervalo mínimo entre clips.",
-                        "visual_confirmation": False,
-                        "kill_confirmed": False,
-                    })
-                    print("[OBS] Replay omitido: intervalo mínimo entre clips.", flush=True)
-                    continue
+            current_now = time.monotonic()
+            if clip_batch_is_ready(
+                scheduled_save,
+                current_now,
+                active_candidate is not None,
+                len(pending),
+            ):
+                batch = scheduled_save
+                scheduled_save = None
+                batch_candidate = batch["candidate"]
                 try:
-                    request_aitum_clip(obs, item[1], run_dir, config["aitum"])
-                    last_saved_at = now
+                    request_aitum_clip(obs, batch_candidate, run_dir, config["aitum"])
                 except Exception as exc:
                     print(f"[ERRO AITUM] Não foi possível guardar Backtrack: {exc}", flush=True)
                     write_jsonl(run_dir / "events.jsonl", {
-                        "event_id": item[1]["event_id"],
+                        "event_id": batch_candidate["event_id"],
+                        "event_ids": batch_candidate.get("event_ids", []),
+                        "event_count": batch_candidate.get("event_count", 1),
                         "decision": "save_clip",
                         "clip_saved": False,
                         "clip_save_requested": False,
@@ -1123,39 +1210,39 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 result = future.result(timeout=float(config["ollama"]["timeout_seconds"]) + 5)
                 log_candidate_result(run_dir, candidate, result, None, auto_save)
                 if auto_save and result.get("decision") == "save_clip":
-                    scheduled_saves.append((
-                        time.monotonic() + float(config["analysis"]["post_event_seconds"]),
+                    scheduled_save, merged = queue_clip_batch(
+                        scheduled_save,
                         candidate,
                         result,
-                    ))
+                        float(config["analysis"]["clip_quiet_seconds"]),
+                    )
+                    if merged:
+                        print(
+                            f"[CLIP AGRUPADO] {scheduled_save['candidate']['event_count']} eventos "
+                            "agrupados durante o encerramento.",
+                            flush=True,
+                        )
             except Exception as exc:
                 log_candidate_result(run_dir, candidate, None, str(exc), auto_save)
 
-        # Do not silently drop Qwen-approved clips when Ctrl+C arrives while
-        # analysis or the post-event delay is still pending.
-        for due_at, candidate, qwen_result in scheduled_saves:
-            delay = max(0.0, due_at - time.monotonic())
-            if delay:
-                time.sleep(delay)
-            current = time.monotonic()
-            if current - last_saved_at < float(config["analysis"]["minimum_save_gap_seconds"]):
-                write_jsonl(run_dir / "events.jsonl", {
-                    "event_id": candidate["event_id"],
-                    "decision": "save_clip",
-                    "clip_saved": False,
-                    "qwen_error": "Replay omitido pelo intervalo mínimo entre clips durante o encerramento.",
-                    "visual_confirmation": False,
-                    "kill_confirmed": False,
-                })
-                continue
+        # On Ctrl+C, flush the single accumulated batch once instead of
+        # waiting for the quiet period or creating one file per event.
+        if auto_save and scheduled_save is not None:
+            batch_candidate = scheduled_save["candidate"]
             try:
-                request_aitum_clip(
-                    obs, candidate, run_dir, config["aitum"], saved_during_shutdown=True
+                print(
+                    f"[CLIP] Encerramento: a enviar um único Backtrack para "
+                    f"{batch_candidate.get('event_count', 1)} evento(s).",
+                    flush=True,
                 )
-                last_saved_at = time.monotonic()
+                request_aitum_clip(
+                    obs, batch_candidate, run_dir, config["aitum"], saved_during_shutdown=True
+                )
             except Exception as exc:
                 write_jsonl(run_dir / "events.jsonl", {
-                    "event_id": candidate["event_id"],
+                    "event_id": batch_candidate["event_id"],
+                    "event_ids": batch_candidate.get("event_ids", []),
+                    "event_count": batch_candidate.get("event_count", 1),
                     "decision": "save_clip",
                     "clip_saved": False,
                     "clip_save_requested": False,
