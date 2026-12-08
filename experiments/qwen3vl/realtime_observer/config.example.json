@@ -20,7 +20,7 @@
     "post_event_seconds": 2,
     "minimum_save_gap_seconds": 12,
     "max_pending_qwen": 2,
-    "num_ctx": 4096,
+    "num_ctx": 8192,
     "num_predict": 300
   },
   "storage": {
