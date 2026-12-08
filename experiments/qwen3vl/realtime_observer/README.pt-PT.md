@@ -80,31 +80,29 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\r
 
 O diagnóstico verifica ligação WebSocket, fonte OBS e screenshot, Windows OCR e idioma inglês, Ollama e capacidade vision do modelo Qwen, pasta local para registos e, quando disponível, versão do Aitum Vertical e estado do Backtrack na resolução configurada.
 
-## Primeiro teste — observação sem guardar clips
+## Arranque normal — gravação automática
 
-Executar:
+Executa:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\realtime_observer\start.ps1'
 ```
 
-É pedida a palavra-passe WebSocket. Entra no Warzone e joga normalmente. O programa mostra os candidatos detetados e regista decisões. **Este modo não guarda clips nem inicia/altera o Backtrack do Aitum.**
-
-Termina com Ctrl+C. Analisa os registos em %USERPROFILE%\Videos\DMGhostClipperObserver\session-....
-
-## Segundo teste — guardar clips aprovados pela IA
-
-Só depois de confirmares que a fonte e os candidatos fazem sentido, executa:
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\realtime_observer\start.ps1' -AutoSave
-```
-
-O programa pede que escrevas exatamente GUARDAR para ativar a gravação automática.
+Este é o modo normal: **a gravação automática fica ativa por defeito e não é pedida uma segunda confirmação GUARDAR**. Só é pedida a palavra-passe WebSocket. Os eventos reconhecidos pelo HUD e os candidatos aprovados pelo Qwen são enviados ao Backtrack do Aitum.
 
 O Backtrack do Aitum tem de estar ativo antes de iniciar. O observador verifica o estado através do vendor API e recusa guardar se o buffer não estiver ativo. Não inicia nem para o Backtrack automaticamente.
 
 Os clips são guardados na pasta configurada em Aitum Vertical → Settings → Backtrack → Backtrack Recording Path, usando a duração definida em Backtrack Recording Length. A API confirma que o pedido foi aceite, mas não devolve o caminho final do ficheiro.
+
+## Modo de observação sem guardar clips
+
+Para analisar candidatos sem criar clips, usa explicitamente:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\realtime_observer\start.ps1' -ObserveOnly
+```
+
+Este modo não envia pedidos de gravação ao Aitum. Termina com Ctrl+C. Analisa os registos em %USERPROFILE%\Videos\DMGhostClipperObserver\session-....
 
 ## Registos
 
@@ -136,5 +134,5 @@ A primeira versão guarda um rasto de evidências e decisões, mas **não altera
 - O código OBS aceita apenas localhost, 127.0.0.1 ou ::1.
 - A ligação Ollama é sempre 127.0.0.1:11434 e desativa leitura de proxy (trust_env=False).
 - A palavra-passe OBS é pedida em cada sessão e nunca é gravada no config nem nos logs.
-- O observador não começa a guardar clips sem o parâmetro -AutoSave e confirmação GUARDAR.
+- A gravação automática é o comportamento normal; usa -ObserveOnly para observar sem guardar clips.
 - Não importa módulos da aplicação de produção nem acede à base de dados original.
