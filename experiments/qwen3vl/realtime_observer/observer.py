@@ -227,7 +227,24 @@ def qwen_review(
         follow_redirects=False,
     ) as client:
         response = client.post(OLLAMA_URL + "/api/chat", json=body)
-        response.raise_for_status()
+        if not response.is_success:
+            # Preserve the Ollama error body; HTTPStatusError alone hides the
+            # server's actionable explanation (for example context or schema errors).
+            detail = response.text.strip()
+            try:
+                payload = response.json()
+                if isinstance(payload, dict) and isinstance(payload.get("error"), str):
+                    detail = payload["error"]
+            except ValueError:
+                pass
+            if len(detail) > 1600:
+                detail = detail[:1600] + "... [truncado]"
+            total_image_bytes = sum(len(item) for item in images[:3])
+            raise RuntimeError(
+                f"Ollama HTTP {response.status_code} | modelo={config['ollama']['model']} "
+                f"| imagens={len(encoded)} | tamanho_total={total_image_bytes} bytes "
+                f"| num_ctx={int(config['analysis'].get('num_ctx', 4096))}: {detail}"
+            )
         raw = response.json()
     return parse_qwen_response(raw)
 
