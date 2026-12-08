@@ -38,7 +38,7 @@ EVENT_PATTERNS = {
     "double_kill": re.compile(r"\bDOUBLE\s+KILL\b", re.IGNORECASE),
     "triple_kill": re.compile(r"\bTRIPLE\s+KILL\b", re.IGNORECASE),
     "squad_wipe": re.compile(r"\b(?:SQUAD|TEAM)\s+WIPE(?:D)?\b", re.IGNORECASE),
-    "enemy_downed": re.compile(r"\bENEMY\s+DOWN(?:ED)?\b|\bDOWNED\b", re.IGNORECASE),
+    "enemy_downed": re.compile(r"\bENEMY\s+DOWN(?:ED)?\b", re.IGNORECASE),
     "headshot": re.compile(r"\bHEADSHOT\b", re.IGNORECASE),
     "victory": re.compile(r"\bVICTORY\b|\bWARZONE\s+WIN\b", re.IGNORECASE),
 }
@@ -94,18 +94,18 @@ def default_config() -> dict[str, Any]:
         "obs": {"url": "ws://127.0.0.1:4455", "source_name": ""},
         "ollama": {"url": OLLAMA_URL, "model": "qwen3-vl:4b-instruct", "timeout_seconds": 35},
         "capture": {
-            "interval_seconds": 0.5,
-            "image_width": 1600,
-            "image_height": 900,
-            "image_quality": 82,
+            "interval_seconds": 1.0,
+            "image_width": 1280,
+            "image_height": 720,
+            "image_quality": 78,
         },
         "analysis": {
             "candidate_group_gap_seconds": 2.5,
             "post_event_seconds": 2.0,
             "minimum_save_gap_seconds": 12.0,
-            "max_pending_qwen": 2,
+            "max_pending_qwen": 1,
             "num_ctx": 4096,
-            "num_predict": 192,
+            "num_predict": 128,
             "qwen_max_images": 1,
             "qwen_image_max_width": 1280,
             "qwen_image_max_height": 720,
@@ -261,10 +261,10 @@ def qwen_review(
     ocr_text: str,
 ) -> dict[str, Any]:
     analysis = config["analysis"]
-    max_images = int(analysis.get("qwen_max_images", 1))
-    max_width = int(analysis.get("qwen_image_max_width", 1280))
-    max_height = int(analysis.get("qwen_image_max_height", 720))
-    quality = int(analysis.get("qwen_image_quality", 78))
+    max_images = min(int(analysis.get("qwen_max_images", 1)), 1)
+    max_width = min(int(analysis.get("qwen_image_max_width", 1280)), 1280)
+    max_height = min(int(analysis.get("qwen_image_max_height", 720)), 720)
+    quality = min(int(analysis.get("qwen_image_quality", 78)), 78)
     selected_images, encoded = prepare_qwen_images(
         images, max_images=max_images, max_width=max_width,
         max_height=max_height, quality=quality,
@@ -281,8 +281,8 @@ def qwen_review(
         "keep_alive": "5m",
         "options": {
             "temperature": 0,
-            "num_ctx": int(config["analysis"].get("num_ctx", 4096)),
-            "num_predict": int(config["analysis"].get("num_predict", 300)),
+            "num_ctx": min(int(config["analysis"].get("num_ctx", 4096)), 4096),
+            "num_predict": min(int(config["analysis"].get("num_predict", 128)), 128),
         },
         "messages": [{"role": "user", "content": prompt, "images": encoded}],
     }
@@ -506,9 +506,9 @@ def capture_ocr(
 ) -> tuple[bytes, str, tuple[int, int]]:
     image_data = obs.get_source_screenshot(
         source_name,
-        int(capture_config.get("image_width", 1600)),
-        int(capture_config.get("image_height", 900)),
-        int(capture_config.get("image_quality", 82)),
+        min(int(capture_config.get("image_width", 1280)), 1280),
+        min(int(capture_config.get("image_height", 720)), 720),
+        min(int(capture_config.get("image_quality", 78)), 78),
     )
     try:
         dimensions = image_dimensions(image_data)
@@ -559,11 +559,13 @@ def log_candidate_result(
         "candidate_image": str(image_path) if image_path else None,
         "candidate_images": candidate.get("image_paths", []),
         "auto_save_enabled": auto_save,
+        "decision_source": candidate.get("decision_source", "qwen"),
     }
     write_jsonl(run_dir / "events.jsonl", record)
     if isinstance(qwen_result, dict):
+        source_label = "HUD" if candidate.get("decision_source") == "hud_ocr" else "QWEN"
         print(
-            f"[QWEN] {candidate['event_id']} | {qwen_result['decision']} | "
+            f"[{source_label}] {candidate['event_id']} | {qwen_result['decision']} | "
             f"{qwen_result['category']} | {qwen_result['event_summary']}",
             flush=True,
         )
@@ -594,6 +596,58 @@ def persist_candidate_images(candidate: dict[str, Any], run_dir: Path) -> None:
     candidate["image_path"] = paths[-1]
 
 
+def hud_trigger_result(candidate: dict[str, Any]) -> dict[str, Any] | None:
+    """Create a clip recommendation from explicit HUD event text, without Qwen veto."""
+    signals = set(candidate.get("signals", []))
+    priorities = [
+        ("victory", "victory", r"\bVICTORY\b|\bWARZONE\s+WIN\b"),
+        ("squad_wipe", "squad_wipe", r"\b(?:SQUAD|TEAM)\s+WIPE(?:D)?\b"),
+        ("triple_kill", "triple_kill", r"\bTRIPLE\s+KILL\b"),
+        ("double_kill", "double_kill", r"\bDOUBLE\s+KILL\b"),
+        ("elimination", "elimination", r"\bELIMINAT(?:ION|ED)\b|\bENEMY\s+KILLED\b"),
+        ("enemy_downed", "enemy_downed", r"\bENEMY\s+DOWN(?:ED)?\b"),
+    ]
+    match = next(
+        ((signal, category, pattern) for signal, category, pattern in priorities if signal in signals),
+        None,
+    )
+    if match is None:
+        return None
+
+    signal, category, pattern = match
+    evidence = [
+        line.strip()
+        for line in str(candidate.get("ocr_text", "")).splitlines()
+        if re.search(pattern, line, re.IGNORECASE)
+    ]
+    if not evidence:
+        evidence = [signal.replace("_", " ").upper()]
+
+    if category == "enemy_downed":
+        summary = (
+            "O HUD indicou ENEMY DOWNED. Clip recomendado. "
+            "Isto representa um derrube, não uma eliminação confirmada."
+        )
+        uncertainty = (
+            "Decisão baseada no sinal textual explícito do HUD. "
+            "O derrube não deve ser apresentado como eliminação confirmada."
+        )
+    else:
+        summary = f"O HUD indicou {category.replace('_', ' ').upper()}. Clip recomendado."
+        uncertainty = (
+            "Decisão baseada no sinal textual explícito do HUD; "
+            "não foi necessária validação visual pelo Qwen."
+        )
+
+    return {
+        "decision": "save_clip",
+        "category": category,
+        "event_summary": summary,
+        "visible_evidence": evidence[:6],
+        "uncertainty": uncertainty,
+    }
+
+
 def finalize_candidate(
     candidate: dict[str, Any],
     executor: ThreadPoolExecutor,
@@ -602,6 +656,22 @@ def finalize_candidate(
     max_pending: int,
     run_dir: Path,
 ) -> None:
+    hud_result = hud_trigger_result(candidate)
+    if hud_result is not None:
+        candidate["decision_source"] = "hud_ocr"
+        completed: Future[dict[str, Any]] = Future()
+        completed.set_result(hud_result)
+        pending.append((completed, candidate))
+        print(
+            f"[HUD] {candidate['event_id']} | {hud_result['category']} | "
+            "sinal explícito reconhecido; clip recomendado sem revisão Qwen",
+            flush=True,
+        )
+        return
+
+    candidate["decision_source"] = "qwen"
+    # Never queue more than one live Qwen request while the game is running.
+    max_pending = 1
     if len(pending) >= max_pending:
         candidate["queue_error"] = "Fila Qwen cheia; candidato não analisado para evitar acumular atrasos."
         print(f"[IGNORADO] {candidate['event_id']} | fila Qwen cheia", flush=True)
@@ -745,7 +815,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
     scheduled_saves: list[tuple[float, dict[str, Any], dict[str, Any]]] = []
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="qwen-review")
     frame_history: deque[bytes] = deque(maxlen=3)
-    interval = float(config["capture"]["interval_seconds"])
+    interval = max(float(config["capture"]["interval_seconds"]), 1.0)
     next_tick = time.monotonic()
     stop_reason = "normal"
 
@@ -757,9 +827,9 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             raise RuntimeError(f"Fonte OBS não encontrada: {source_name}. Executa configure.ps1.")
         test_frame = obs.get_source_screenshot(
             source_name,
-            int(config["capture"]["image_width"]),
-            int(config["capture"]["image_height"]),
-            int(config["capture"]["image_quality"]),
+            min(int(config["capture"]["image_width"]), 1280),
+            min(int(config["capture"]["image_height"]), 720),
+            min(int(config["capture"]["image_quality"]), 78),
         )
         dims = image_dimensions(test_frame)
         print(
