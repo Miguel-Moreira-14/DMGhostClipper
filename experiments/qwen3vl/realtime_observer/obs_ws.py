@@ -50,6 +50,22 @@ def validate_obs_url(url: str) -> str:
     return url
 
 
+def build_aitum_canvas_request(
+    width: int,
+    height: int,
+    filename: str = "",
+) -> dict[str, Any]:
+    """Build the Aitum request data for one exact Vertical canvas."""
+    width = int(width)
+    height = int(height)
+    if width <= 0 or height <= 0:
+        raise ValueError("A resolução da canvas Aitum tem de ser positiva.")
+    request_data: dict[str, Any] = {"width": width, "height": height}
+    if filename:
+        request_data["filename"] = filename
+    return request_data
+
+
 def parse_aitum_vendor_response(response: dict[str, Any], request_type: str) -> dict[str, Any]:
     """Validate the nested response returned by Aitum's OBS vendor API."""
     vendor_data = response.get("responseData")
@@ -250,15 +266,19 @@ class ObsWebSocket:
             raise ObsWebSocketError("Aitum não devolveu a versão do plugin.")
         return version.strip()
 
-    def get_aitum_status(self) -> dict[str, Any]:
-        """Return Aitum canvas state, including whether Backtrack is active."""
-        return self.call_aitum_request("status")
+    def get_aitum_status(self, width: int, height: int) -> dict[str, Any]:
+        """Return the state of one exact Aitum canvas."""
+        request_data = build_aitum_canvas_request(width, height)
+        return self.call_aitum_request("status", request_data)
 
-    def save_aitum_backtrack(self, filename: str = "") -> dict[str, Any]:
-        """Ask Aitum Vertical to save its own rolling Backtrack buffer."""
-        request_data: dict[str, Any] = {}
-        if filename:
-            request_data["filename"] = filename
+    def save_aitum_backtrack(
+        self,
+        width: int,
+        height: int,
+        filename: str = "",
+    ) -> dict[str, Any]:
+        """Save Backtrack from one exact Aitum canvas."""
+        request_data = build_aitum_canvas_request(width, height, filename)
         return self.call_aitum_request("save_backtrack", request_data)
 
     def get_inputs(self) -> list[dict[str, Any]]:
