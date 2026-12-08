@@ -98,6 +98,15 @@ class AutoHighlightsTests(unittest.TestCase):
         selected = select_qwen_frames(frames, 1.0, 4.0)
         self.assertEqual([x.seconds for x in selected], [0.0, 4.0, 8.0])
 
+    def test_qwen_one_second_sampling_includes_short_hud_events(self):
+        frames = [
+            Frame(f"F{i + 1:04d}", float(i), Path(f"f{i + 1}.jpg"))
+            for i in range(57)
+        ]
+        selected = select_qwen_frames(frames, 1.0, 1.0)
+        self.assertIn(33.0, [x.seconds for x in selected])
+        self.assertEqual(len(selected), 57)
+
     def test_qwen_interval_must_be_a_multiple_of_ocr_interval(self):
         with self.assertRaises(ValueError):
             select_qwen_frames(self.frames, 2.0, 3.0)
