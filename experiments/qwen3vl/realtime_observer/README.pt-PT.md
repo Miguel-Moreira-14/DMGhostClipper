@@ -52,7 +52,7 @@ Set-Location 'E:\Projectos\DMGhostClipper-QwenPoC'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\realtime_observer\install.ps1'
 ```
 
-O script cria experiments/qwen3vl/realtime_observer/.venv, instala as dependências, compila os dois módulos e executa os testes unitários.
+O script cria experiments/qwen3vl/realtime_observer/.venv, instala as dependências, compila os módulos do Observer, Dashboard e Auto Highlights e executa os testes unitários.
 
 ## Preparar OBS pela primeira vez
 
