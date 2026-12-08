@@ -12,6 +12,7 @@ from observer import (
     default_config,
     load_config,
     persist_candidate_images,
+    request_aitum_clip,
 )
 
 
@@ -23,6 +24,42 @@ def raw_response(payload, done_reason="stop"):
 
 
 class RealtimeObserverTests(unittest.TestCase):
+    def test_aitum_clip_request_uses_active_backtrack_and_logs_acknowledgement(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        class FakeAitum:
+            def get_aitum_status(self):
+                return {"success": True, "backtrack": True}
+
+            def save_aitum_backtrack(self):
+                return {"success": True}
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            candidate = {"event_id": "EVT-AITUM-01"}
+            request_aitum_clip(FakeAitum(), candidate, root)
+            record = json.loads((root / "events.jsonl").read_text(encoding="utf-8").strip())
+
+        self.assertTrue(record["clip_save_requested"])
+        self.assertIsNone(record["clip_saved"])
+        self.assertEqual(record["clip_save_backend"], "aitum_vertical_backtrack")
+
+    def test_aitum_clip_request_refuses_inactive_backtrack(self):
+        class FakeAitum:
+            def get_aitum_status(self):
+                return {"success": True, "backtrack": False}
+
+            def save_aitum_backtrack(self):
+                raise AssertionError("Não devia pedir para guardar com o buffer inativo.")
+
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(RuntimeError, "Backtrack.*não está ativo"):
+                request_aitum_clip(
+                    FakeAitum(), {"event_id": "EVT-AITUM-02"}, Path(folder)
+                )
+
     def test_enemy_downed_hud_signal_directly_recommends_clip(self):
         result = hud_trigger_result({
             "signals": ["enemy_downed"],
