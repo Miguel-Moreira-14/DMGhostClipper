@@ -1187,7 +1187,14 @@ def main() -> int:
     )
     parser.add_argument("command", choices=("configure", "list-sources", "doctor", "run"))
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
-    parser.add_argument("--auto-save", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    # --auto-save is retained for compatibility; saving is now the default.
+    mode.add_argument("--auto-save", action="store_true", help=argparse.SUPPRESS)
+    mode.add_argument(
+        "--observe-only",
+        action="store_true",
+        help="Observar e registar candidatos sem pedir ao Aitum para guardar clips.",
+    )
     args = parser.parse_args()
     try:
         if args.command == "configure":
@@ -1200,16 +1207,14 @@ def main() -> int:
         if args.command == "doctor":
             return doctor(args.config.expanduser(), password)
         if args.command == "run":
-            auto_save = args.auto_save
+            auto_save = not args.observe_only
             if auto_save:
                 print(
-                    "\nATENÇÃO: o OBS vai guardar automaticamente replays quando "
-                    "o Qwen aprovar um candidato."
+                    "\n[AUTO-SAVE] Gravação automática ativa: os eventos aprovados "
+                    "serão enviados ao Backtrack do Aitum."
                 )
-                confirmation = input("Escreve GUARDAR para ativar: ").strip()
-                if confirmation != "GUARDAR":
-                    print("Modo de observação mantido; não serão guardados clips.")
-                    auto_save = False
+            else:
+                print("\n[OBSERVAÇÃO] Modo sem gravação automática.")
             return run_observer(args.config.expanduser(), password, auto_save)
     except Exception as exc:
         print(f"ERRO: {exc}", file=sys.stderr)
