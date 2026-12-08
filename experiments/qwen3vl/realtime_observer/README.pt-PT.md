@@ -62,15 +62,23 @@ O script cria experiments/qwen3vl/realtime_observer/.venv, instala as dependênc
 4. Na lista de fontes OBS, confirmar que existe uma fonte direta de captura do Warzone (normalmente Game Capture). Evitar escolher a cena inteira com webcam, alertas ou overlays.
 5. No Aitum Vertical → Settings → General, confirma a resolução da canvas (por defeito 1080×1920). No Aitum Vertical → Settings → Backtrack, ativa o Backtrack, define a duração em 60 segundos e confirma a Backtrack Recording Path. O observador não altera nem inicia/paralisa o buffer do Aitum.
 
-## Configurar a fonte do jogo
+## Selecionar a fonte OBS no Observer
+
+A configuração inicial continua a ser feita uma vez:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\realtime_observer\configure.ps1'
 ```
 
-O assistente liga ao OBS, pede a palavra-passe sem a guardar, mostra as fontes de entrada e permite selecionar a fonte do jogo. Depois valida que o OBS consegue devolver uma imagem. A configuração fica em %APPDATA%\DMGhostClipperObserver\config.json; a palavra-passe não fica guardada.
+A seleção da fonte pode ser alterada em cada arranque pelo próprio dashboard:
 
-Se a fonte não devolver uma imagem real do jogo, escolhe outra entrada em OBS e volta a configurar (move ou renomeia primeiro o config existente apenas se quiseres recomeçar).
+1. Abre `INICIAR_DMGHOST_OBSERVER.bat`.
+2. Introduz a palavra-passe do OBS e carrega em **CARREGAR FONTES DO OBS**.
+3. Escolhe a fonte que contém o jogo e carrega em **TESTAR FONTE E INICIAR OBSERVER**.
+
+Para jogar no PC, escolhe normalmente `Game Capture` (`game_capture`). Para a PS5, escolhe a fonte da capturadora — normalmente `Dispositivo de captura de vídeo` (`dshow_input`). Não escolhas a cena completa com webcam, alertas ou overlays, a menos que seja isso que pretendes analisar.
+
+Antes de iniciar, o dashboard confirma que a fonte continua disponível e que o OBS devolve uma imagem válida. A escolha fica guardada em %APPDATA%\DMGhostClipperObserver\config.json e aparece no dashboard durante a sessão. A password nunca é guardada. Para mudar de fonte durante uma sessão, pára e volta a iniciar o Observer, escolhendo a outra fonte no arranque.
 
 ## Diagnóstico antes de jogar
 
