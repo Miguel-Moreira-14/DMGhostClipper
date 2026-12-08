@@ -649,7 +649,7 @@ def queue_clip_batch(
     additional_text = str(candidate.get("ocr_text", "")).strip()
     existing_text = str(batched_candidate.get("ocr_text", ""))
     if additional_text and additional_text not in existing_text:
-        batched_candidate["ocr_text"] = (existing_text + "\\n---\\n" + additional_text)[-6000:]
+        batched_candidate["ocr_text"] = (existing_text + "\n---\n" + additional_text)[-6000:]
 
     batch["due_at"] = current_time + quiet_seconds
     return batch, True
