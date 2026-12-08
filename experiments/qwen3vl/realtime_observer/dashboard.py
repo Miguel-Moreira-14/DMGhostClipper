@@ -394,8 +394,8 @@ class ObserverDashboard:
             self._set_status("recording", payload.get("recording") is True, "A GRAVAR" if payload.get("recording") else "PARADO")
             self.status_widgets["backtrack"][2].configure(
                 text=(
-                    f"Buffer 60s • {payload.get('canvas_width', '—')}×{payload.get('canvas_height', '—')}"
-                    if payload.get("canvas_width") else "Buffer Aitum • 60s"
+                    f"60s definidos no Aitum • {payload.get('canvas_width', '—')}×{payload.get('canvas_height', '—')}"
+                    if payload.get("canvas_width") else "60s definidos no Aitum (confirmar manualmente)"
                 )
             )
         else:
