@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import sys
 import threading
 import time
@@ -378,12 +377,22 @@ def image_dimensions(data: bytes) -> tuple[int, int]:
         return image.size
 
 
+def build_ocr_request(image_data: bytes) -> dict[str, Any]:
+    """Build a Windows OCR request without creating a temporary image file."""
+    if not isinstance(image_data, bytes) or not image_data:
+        raise ValueError("A imagem para OCR está vazia ou não é bytes.")
+    return {
+        "image_base64": base64.b64encode(image_data).decode("ascii"),
+        "regions": [{"name": "full_frame", "x": 0, "y": 0, "w": 1, "h": 1}],
+        "details": False,
+    }
+
+
 def capture_ocr(
     obs: ObsWebSocket,
     worker: WindowsOCR,
     source_name: str,
     capture_config: dict[str, Any],
-    temp_image: Path,
 ) -> tuple[bytes, str, tuple[int, int]]:
     image_data = obs.get_source_screenshot(
         source_name,
@@ -397,26 +406,13 @@ def capture_ocr(
         raise RuntimeError(f"A imagem recebida do OBS não é válida: {exc}") from exc
 
     try:
-        temp_image.parent.mkdir(parents=True, exist_ok=True)
-        temp_image.write_bytes(image_data)
-    except OSError as exc:
-        raise RuntimeError(
-            f"Não foi possível escrever a imagem temporária em {temp_image}: {exc}"
-        ) from exc
-
-    try:
-        ocr_result = worker.request({
-            "path": str(temp_image.resolve()),
-            "regions": [{"name": "full_frame", "x": 0, "y": 0, "w": 1, "h": 1}],
-            "details": False,
-        })
+        ocr_result = worker.request(build_ocr_request(image_data))
     except Exception as exc:
         raise RuntimeError(
-            f"O Windows OCR não conseguiu abrir/processar {temp_image}: {exc}"
+            f"O Windows OCR não conseguiu processar a imagem recebida do OBS: {exc}"
         ) from exc
 
     return image_data, extract_ocr_text(ocr_result), dimensions
-
 
 def create_event_directory(base: Path) -> Path:
     base.mkdir(parents=True, exist_ok=True)
@@ -639,7 +635,6 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
     scheduled_saves: list[tuple[float, dict[str, Any], dict[str, Any]]] = []
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="qwen-review")
     frame_history: deque[bytes] = deque(maxlen=3)
-    temp_dir: Path | None = None
     interval = float(config["capture"]["interval_seconds"])
     next_tick = time.monotonic()
     stop_reason = "normal"
@@ -701,12 +696,6 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
         else:
             print("[OBS] Modo de observação: o Replay Buffer não foi consultado nem alterado.")
 
-        # Keep the transient OCR image inside this session folder instead of
-        # the global Windows TEMP directory. The session folder is already
-        # created and verified by create_event_directory().
-        temp_dir = run_dir / "_ocr-temp"
-        temp_dir.mkdir(parents=True, exist_ok=True)
-        temp_image = temp_dir / "current-frame.jpg"
         print(
             f"\nA observar a cada {interval:.2f}s. "
             "A IA só é chamada quando o OCR encontra texto HUD relevante.\n",
@@ -717,7 +706,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             loop_started = time.monotonic()
             now_utc = utc_now()
             image_data, ocr_text, image_size = capture_ocr(
-                obs, worker, source_name, config["capture"], temp_image
+                obs, worker, source_name, config["capture"]
             )
             frame_history.append(image_data)
             signals = detect_hud_signals(ocr_text)
@@ -929,11 +918,6 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             except Exception as exc:
                 print(f"[AVISO] Não consegui parar o Replay Buffer: {exc}")
         obs.close()
-        if temp_dir is not None:
-            try:
-                shutil.rmtree(temp_dir, ignore_errors=True)
-            except OSError:
-                pass
         write_jsonl(run_dir / "session.jsonl", {
             "ended_at": utc_now(),
             "stop_reason": stop_reason,
