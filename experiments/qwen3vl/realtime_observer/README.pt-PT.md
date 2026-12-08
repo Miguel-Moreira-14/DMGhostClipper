@@ -9,20 +9,22 @@ Este módulo é autónomo e não importa a aplicação de produção, não abre 
 1. Liga ao OBS Studio através do obs-websocket 5.x em 127.0.0.1:4455.
 2. Captura screenshots diretamente da fonte OBS escolhida (recomendado: a fonte de captura do Warzone, normalmente Game Capture).
 3. Analisa a imagem com Windows OCR inglês, localmente, duas vezes por segundo por defeito.
-4. Só chama o modelo Qwen3-VL quando o OCR encontra texto HUD potencialmente relevante.
-5. O Qwen recebe até três screenshots consecutivas e o texto OCR. Decide save_clip, ignore ou uncertain.
+4. Captura a imagem para OCR a 1 imagem por segundo, em 1280×720, para reduzir a carga de captura.
+5. Sinais explícitos do HUD (ENEMY DOWNED, ENEMY KILLED, ELIMINATION, DOUBLE KILL, TRIPLE KILL, SQUAD WIPE e VICTORY) recomendam diretamente um clip; o Qwen não pode vetar estes sinais.
+6. Só chama o Qwen para candidatos ambíguos, como HEADSHOT sem uma mensagem explícita de evento. Envia-lhe uma imagem reduzida, no máximo 1280×720, e uma resposta curta.
    - O contexto inicial é 8192 tokens. Se uma configuração antiga em 4096 for rejeitada pelo Ollama por falta de contexto, o observador repete automaticamente o pedido uma vez com 8192. Não repete erros de outro tipo.
 6. No modo automático, quando o Qwen aprova, espera o período pós-acontecimento e pede ao OBS para guardar o Replay Buffer.
 7. Regista cada candidato, a decisão, a incerteza e o caminho do replay em JSONL.
 
-**Limites importantes desta primeira versão:** a deteção é acionada por texto HUD. Não promete detetar todos os momentos visuais (clutch, jogadas engraçadas ou combates sem texto). O Qwen é conservador, mas pode errar. enemy_downed nunca é convertido em kill confirmada. O sistema não confirma identidade do alvo nem contagem de kills.
+**Limites importantes desta primeira versão:** a deteção é acionada por texto HUD. Não promete detetar todos os momentos visuais (clutch, jogadas engraçadas ou combates sem texto). O Qwen é conservador, mas pode errar. Os sinais explícitos do HUD são tratados como eventos de clip por regra determinística; enemy_downed nunca é convertido em kill confirmada. O sistema não confirma identidade do alvo nem contagem de kills.
 
 ## Qualidade e impacto no jogo
 
 - A imagem enviada à IA é um screenshot separado da fonte OBS. Não altera a imagem apresentada no monitor nem reencoda a gravação do jogo.
 - Os screenshots de análise são enviados diretamente do Python para o Windows OCR através de memória (Base64 + stream WinRT), sem criar ficheiros temporários no disco. Os frames dos candidatos enviados ao Qwen são guardados apenas localmente para auditoria.
 - Os clips guardados são produzidos pelo Replay Buffer do OBS, usando as definições de gravação do OBS. A qualidade final depende dessas definições; o observador não consegue tornar lossless uma gravação configurada com compressão.
-- A captura inicial é 1600×900, com proporção preservada, qualidade JPEG 82 e 2 screenshots/s. Qwen só é chamado após um candidato OCR.
+- O perfil de baixo impacto limita a captura a 1280×720, qualidade JPEG 78 e 1 screenshot/s. O Qwen recebe no máximo uma imagem reduzida por candidato, contexto até 4096 tokens e resposta curta; só existe um pedido Qwen pendente de cada vez.
+- Os três frames originais do candidato continuam guardados localmente para auditoria, sem serem enviados todos ao Qwen.
 - Não existem serviços cloud, upload, telemetria, proxy ou fallback externo. O Ollama é fixado em http://127.0.0.1:11434.
 
 ## Requisitos
