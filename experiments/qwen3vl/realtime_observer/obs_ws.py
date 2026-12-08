@@ -50,6 +50,21 @@ def validate_obs_url(url: str) -> str:
     return url
 
 
+def parse_aitum_vendor_response(response: dict[str, Any], request_type: str) -> dict[str, Any]:
+    """Validate the nested response returned by Aitum's OBS vendor API."""
+    vendor_data = response.get("responseData")
+    if not isinstance(vendor_data, dict):
+        raise ObsWebSocketError(
+            f"Aitum não devolveu responseData para {request_type}."
+        )
+    if vendor_data.get("success") is not True:
+        detail = vendor_data.get("error") or (
+            "O Aitum não encontrou uma canvas vertical compatível."
+        )
+        raise ObsWebSocketError(f"Aitum {request_type} falhou: {detail}")
+    return vendor_data
+
+
 class ObsWebSocket:
     """Small synchronous client for the OBS WebSocket 5.x JSON protocol."""
 
@@ -211,6 +226,40 @@ class ObsWebSocket:
 
     def get_version(self) -> dict[str, Any]:
         return self.request("GetVersion")
+
+    def call_aitum_request(
+        self,
+        request_type: str,
+        request_data: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Call a request exposed by the Aitum Vertical OBS plugin."""
+        response = self.request(
+            "CallVendorRequest",
+            {
+                "vendorName": "aitum-vertical-canvas",
+                "requestType": request_type,
+                "requestData": request_data or {},
+            },
+        )
+        return parse_aitum_vendor_response(response, request_type)
+
+    def get_aitum_version(self) -> str:
+        response = self.call_aitum_request("version")
+        version = response.get("version")
+        if not isinstance(version, str) or not version.strip():
+            raise ObsWebSocketError("Aitum não devolveu a versão do plugin.")
+        return version.strip()
+
+    def get_aitum_status(self) -> dict[str, Any]:
+        """Return Aitum canvas state, including whether Backtrack is active."""
+        return self.call_aitum_request("status")
+
+    def save_aitum_backtrack(self, filename: str = "") -> dict[str, Any]:
+        """Ask Aitum Vertical to save its own rolling Backtrack buffer."""
+        request_data: dict[str, Any] = {}
+        if filename:
+            request_data["filename"] = filename
+        return self.call_aitum_request("save_backtrack", request_data)
 
     def get_inputs(self) -> list[dict[str, Any]]:
         response = self.request("GetInputList")
