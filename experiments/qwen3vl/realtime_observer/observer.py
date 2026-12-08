@@ -104,8 +104,12 @@ def default_config() -> dict[str, Any]:
             "post_event_seconds": 2.0,
             "minimum_save_gap_seconds": 12.0,
             "max_pending_qwen": 2,
-            "num_ctx": 8192,
-            "num_predict": 300,
+            "num_ctx": 4096,
+            "num_predict": 192,
+            "qwen_max_images": 1,
+            "qwen_image_max_width": 1280,
+            "qwen_image_max_height": 720,
+            "qwen_image_quality": 78,
         },
         "storage": {
             "directory": str(Path.home() / "Videos" / "DMGhostClipperObserver"),
@@ -195,6 +199,36 @@ def parse_qwen_response(raw: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def prepare_qwen_images(
+    images: list[bytes],
+    max_images: int = 1,
+    max_width: int = 1280,
+    max_height: int = 720,
+    quality: int = 78,
+) -> tuple[list[bytes], list[str]]:
+    """Select and resize a small copy of evidence frames for Qwen only."""
+    from io import BytesIO
+
+    if not images:
+        raise ValueError("Não há imagens para enviar ao Qwen.")
+    if max_images < 1 or max_width < 1 or max_height < 1:
+        raise ValueError("Os limites de imagem Qwen têm de ser positivos.")
+
+    selected = images[-max_images:]
+    prepared: list[bytes] = []
+    encoded: list[str] = []
+    for original in selected:
+        with Image.open(BytesIO(original)) as source:
+            image = source.convert("RGB")
+            image.thumbnail((max_width, max_height), Image.Resampling.LANCZOS)
+            buffer = BytesIO()
+            image.save(buffer, format="JPEG", quality=quality, optimize=True)
+            data = buffer.getvalue()
+        prepared.append(data)
+        encoded.append(base64.b64encode(data).decode("ascii"))
+    return prepared, encoded
+
+
 def should_retry_with_larger_context(
     status_code: int,
     error_detail: str,
@@ -226,9 +260,15 @@ def qwen_review(
     images: list[bytes],
     ocr_text: str,
 ) -> dict[str, Any]:
-    if not images:
-        raise ValueError("Não há imagens para enviar ao Qwen.")
-    encoded = [base64.b64encode(item).decode("ascii") for item in images[:3]]
+    analysis = config["analysis"]
+    max_images = int(analysis.get("qwen_max_images", 1))
+    max_width = int(analysis.get("qwen_image_max_width", 1280))
+    max_height = int(analysis.get("qwen_image_max_height", 720))
+    quality = int(analysis.get("qwen_image_quality", 78))
+    selected_images, encoded = prepare_qwen_images(
+        images, max_images=max_images, max_width=max_width,
+        max_height=max_height, quality=quality,
+    )
     prompt = (
         QWEN_PROMPT
         + "\n\nTEXTO OCR LOCAL (pode conter erros):\n"
@@ -277,7 +317,7 @@ def qwen_review(
             if not response.is_success:
                 if len(detail) > 1600:
                     detail = detail[:1600] + "... [truncado]"
-                total_image_bytes = sum(len(item) for item in images[:3])
+                total_image_bytes = sum(len(item) for item in selected_images)
                 raise RuntimeError(
                     f"Ollama HTTP {response.status_code} | modelo={config['ollama']['model']} "
                     f"| imagens={len(encoded)} | tamanho_total={total_image_bytes} bytes "
