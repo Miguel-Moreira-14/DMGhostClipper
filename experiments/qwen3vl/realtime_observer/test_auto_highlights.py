@@ -1,7 +1,10 @@
 import unittest
 from pathlib import Path
 
-from auto_highlights import Frame, Pick, merge_overlaps, validate
+from auto_highlights import (
+    Frame, Pick, build_hud_picks, build_video_filter, detect_hud_signals,
+    merge_overlaps, select_qwen_frames, validate,
+)
 
 
 class AutoHighlightsTests(unittest.TestCase):
@@ -42,6 +45,51 @@ class AutoHighlightsTests(unittest.TestCase):
         picks = validate(data, self.frames, self.source, 58, 6, 6, 3, False)
         self.assertEqual(len(picks), 1)
         self.assertFalse(picks[0].audio)
+
+    def test_hud_ocr_detects_headshot_elimination(self):
+        signals = detect_hud_signals("220 XP ONE SHOT ONE KILL LONGSHOT HEADSHOT ELIMINATION")
+        self.assertIn("elimination", signals)
+        self.assertIn("headshot", signals)
+        self.assertNotIn("squad_wipe", signals)
+
+    def test_hud_ocr_keeps_enemy_downed_separate_from_elimination(self):
+        frame = Frame("F0004", 32.0, Path("f4.jpg"), "ENEMY DOWNED")
+        picks, detections = build_hud_picks(
+            [frame], self.source, 58.0, 6.0, 6.0, True
+        )
+        self.assertEqual(len(picks), 1)
+        self.assertEqual(picks[0].category, "enemy_downed")
+        self.assertEqual(picks[0].score, 3)
+        self.assertEqual(detections[0]["signals"], ["enemy_downed"])
+
+    def test_hud_ocr_builds_confirmed_elimination_candidate(self):
+        frame = Frame("F0005", 33.0, Path("f5.jpg"), "HEADSHOT ELIMINATION")
+        picks, detections = build_hud_picks(
+            [frame], self.source, 58.0, 6.0, 6.0, True
+        )
+        self.assertEqual(len(picks), 1)
+        self.assertEqual(picks[0].category, "elimination")
+        self.assertEqual(picks[0].score, 4)
+        self.assertEqual((picks[0].start, picks[0].end), (27.0, 39.0))
+        self.assertIn("HEADSHOT ELIMINATION", detections[0]["text"])
+
+    def test_bottom_half_filter_crops_webcam_and_keeps_gameplay(self):
+        cropped = build_video_filter(1.0, "bottom-half")
+        full = build_video_filter(1.0, "full")
+        self.assertIn("crop=iw:ih/2:0:ih/2", cropped)
+        self.assertNotIn("crop=", full)
+
+    def test_qwen_uses_one_sample_every_four_seconds(self):
+        frames = [
+            Frame(f"F{i + 1:04d}", float(i), Path(f"f{i + 1}.jpg"))
+            for i in range(9)
+        ]
+        selected = select_qwen_frames(frames, 1.0, 4.0)
+        self.assertEqual([x.seconds for x in selected], [0.0, 4.0, 8.0])
+
+    def test_qwen_interval_must_be_a_multiple_of_ocr_interval(self):
+        with self.assertRaises(ValueError):
+            select_qwen_frames(self.frames, 2.0, 3.0)
 
     def test_merge_overlapping_picks_and_keep_highest_priority(self):
         first = Pick(self.source, "F0002", 10, "elimination", 3, "Kill", "HUD", 4, 16, True)
