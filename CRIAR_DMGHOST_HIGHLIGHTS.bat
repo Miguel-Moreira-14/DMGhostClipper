@@ -17,7 +17,7 @@ if not exist "%SCRIPT%" (
 )
 echo ===== DMGHOSTPT AUTO HIGHLIGHTS =====
 echo Originais em D:\OBS nao serao alterados.
-echo A analise usa apenas Qwen local em Ollama.
+echo A analise usa Windows OCR local e Qwen local em Ollama.
 echo.
 "%PYTHON%" "%SCRIPT%" --input-dir "D:\OBS" --output-dir "D:\OBS\DMGhostHighlights"
 set "RESULT=%ERRORLEVEL%"
