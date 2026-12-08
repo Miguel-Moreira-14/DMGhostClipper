@@ -50,6 +50,7 @@ class AutoHighlightsTests(unittest.TestCase):
         signals = detect_hud_signals("220 XP ONE SHOT ONE KILL LONGSHOT HEADSHOT ELIMINATION")
         self.assertIn("elimination", signals)
         self.assertIn("headshot", signals)
+        self.assertIn("one_shot_one_kill", signals)
         self.assertNotIn("squad_wipe", signals)
 
     def test_hud_ocr_keeps_enemy_downed_separate_from_elimination(self):
@@ -72,6 +73,14 @@ class AutoHighlightsTests(unittest.TestCase):
         self.assertEqual(picks[0].score, 4)
         self.assertEqual((picks[0].start, picks[0].end), (27.0, 39.0))
         self.assertIn("HEADSHOT ELIMINATION", detections[0]["text"])
+
+    def test_hud_minimum_score_is_respected(self):
+        frame = Frame("F0006", 20.0, Path("f6.jpg"), "HEADSHOT")
+        picks, detections = build_hud_picks(
+            [frame], self.source, 58.0, 6.0, 6.0, True, minimum=4
+        )
+        self.assertEqual(picks, [])
+        self.assertFalse(detections[0]["accepted"])
 
     def test_bottom_half_filter_crops_webcam_and_keeps_gameplay(self):
         cropped = build_video_filter(1.0, "bottom-half")
