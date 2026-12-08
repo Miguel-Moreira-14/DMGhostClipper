@@ -1,9 +1,45 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
-from dashboard import CATEGORY_STYLE, parse_dashboard_line
+from dashboard import (
+    CATEGORY_STYLE,
+    format_source_options,
+    parse_dashboard_line,
+    save_selected_source,
+)
 
 
 class DashboardProtocolTests(unittest.TestCase):
+    def test_source_options_identify_game_capture_and_capture_card(self):
+        options = format_source_options([
+            {"inputName": "PS5 Capture", "inputKind": "dshow_input"},
+            {"inputName": "Warzone", "inputKind": "game_capture"},
+            {"inputName": "", "inputKind": "game_capture"},
+        ])
+        self.assertEqual(len(options), 2)
+        by_name = {item["name"]: item for item in options}
+        self.assertEqual(by_name["Warzone"]["kind"], "game_capture")
+        self.assertIn("Captura de jogo", by_name["Warzone"]["label"])
+        self.assertEqual(by_name["PS5 Capture"]["kind"], "dshow_input")
+        self.assertIn("capturadora", by_name["PS5 Capture"]["label"])
+
+    def test_save_selected_source_preserves_other_config_values(self):
+        original = {
+            "schema_version": 1,
+            "obs": {"url": "ws://127.0.0.1:4455", "source_name": "Warzone"},
+            "aitum": {"canvas_width": 1080},
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "config.json"
+            path.write_text(json.dumps(original), encoding="utf-8")
+            save_selected_source(path, "PS5 Capture")
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["obs"]["source_name"], "PS5 Capture")
+        self.assertEqual(saved["obs"]["url"], original["obs"]["url"])
+        self.assertEqual(saved["aitum"], original["aitum"])
+
     def test_ready_message_parses_json_payload(self):
         marker, payload = parse_dashboard_line(
             '[DASHBOARD_READY] {"observer":true,"backtrack":true,"recording":false}'
