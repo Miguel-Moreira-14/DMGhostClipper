@@ -11,6 +11,7 @@ Este módulo é autónomo e não importa a aplicação de produção, não abre 
 3. Analisa a imagem com Windows OCR inglês, localmente, duas vezes por segundo por defeito.
 4. Só chama o modelo Qwen3-VL quando o OCR encontra texto HUD potencialmente relevante.
 5. O Qwen recebe até três screenshots consecutivas e o texto OCR. Decide save_clip, ignore ou uncertain.
+   - O contexto inicial é 8192 tokens. Se uma configuração antiga em 4096 for rejeitada pelo Ollama por falta de contexto, o observador repete automaticamente o pedido uma vez com 8192. Não repete erros de outro tipo.
 6. No modo automático, quando o Qwen aprova, espera o período pós-acontecimento e pede ao OBS para guardar o Replay Buffer.
 7. Regista cada candidato, a decisão, a incerteza e o caminho do replay em JSONL.
 
