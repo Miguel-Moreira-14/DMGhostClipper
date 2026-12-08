@@ -70,6 +70,23 @@ class RealtimeObserverTests(unittest.TestCase):
         )
         self.assertEqual(len(batch["candidate"]["event_details"]), 2)
 
+    def test_quiet_window_is_measured_from_last_detected_frame(self):
+        candidate = {
+            "event_id": "EVT-LATE-ANALYSIS",
+            "signals": ["enemy_downed"],
+            "last_seen_monotonic": 109.0,
+        }
+        result = {
+            "decision": "save_clip",
+            "category": "enemy_downed",
+            "event_summary": "Derrube.",
+        }
+        batch, merged = queue_clip_batch(None, candidate, result, 10, now=112.0)
+        self.assertFalse(merged)
+        # Analysis finished at 112, but the HUD event was last seen at 109:
+        # only the remaining seven seconds should be awaited.
+        self.assertEqual(batch["due_at"], 119.0)
+
     def test_clip_batch_waits_for_active_or_unreviewed_candidate(self):
         batch = {
             "due_at": 110.0,
