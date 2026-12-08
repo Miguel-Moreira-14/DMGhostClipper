@@ -22,6 +22,8 @@ OLLAMA = "http://127.0.0.1:11434"
 MODEL = "qwen3-vl:4b-instruct"
 TW_GAME, TH_GAME = 544, 484
 TW_FULL, TH_FULL = 288, 512
+OCR_GAME_W, OCR_GAME_H = 1080, 960
+OCR_FULL_W, OCR_FULL_H = 1080, 1920
 LABEL = 36
 COLS, ROWS = 2, 2
 PER_SHEET = COLS * ROWS
@@ -205,8 +207,16 @@ def frame_dimensions(gameplay_region: str) -> tuple[int, int]:
     raise ValueError(f"Região de jogo inválida: {gameplay_region}")
 
 
+def ocr_frame_dimensions(gameplay_region: str) -> tuple[int, int]:
+    if gameplay_region == "bottom-half":
+        return OCR_GAME_W, OCR_GAME_H
+    if gameplay_region == "full":
+        return OCR_FULL_W, OCR_FULL_H
+    raise ValueError(f"Região de jogo inválida: {gameplay_region}")
+
+
 def build_video_filter(interval: float, gameplay_region: str) -> str:
-    width, height = frame_dimensions(gameplay_region)
+    width, height = ocr_frame_dimensions(gameplay_region)
     filters = [f"fps={1 / interval:.8f}"]
     if gameplay_region == "bottom-half":
         filters.append("crop=iw:ih/2:0:ih/2")
@@ -344,7 +354,10 @@ def make_sheets(
         for i, frame in enumerate(group):
             x, y = (i % COLS) * width, (i // COLS) * (height + LABEL)
             with Image.open(frame.path) as image:
-                sheet.paste(image.convert("RGB"), (x, y + LABEL))
+                thumb = image.convert("RGB").resize(
+                    (width, height), Image.Resampling.LANCZOS
+                )
+                sheet.paste(thumb, (x, y + LABEL))
             draw.rectangle((x, y, x + width - 1, y + LABEL - 1), fill="#26364B")
             draw.text((x + 8, y + 7), f"{frame.id}   {frame.seconds:05.1f}s", font=font, fill="white")
         path = folder / f"contact_{n:03d}.jpg"
