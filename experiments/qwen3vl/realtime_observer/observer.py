@@ -832,6 +832,15 @@ def finalize_candidate(
     if len(pending) >= max_pending:
         candidate["queue_error"] = "Fila Qwen cheia; candidato não analisado para evitar acumular atrasos."
         print(f"[IGNORADO] {candidate['event_id']} | fila Qwen cheia", flush=True)
+        emit_dashboard("DASHBOARD_EVENT", {
+            "event_id": candidate["event_id"],
+            "category": "unknown",
+            "decision": "uncertain",
+            "summary": "Candidato detetado, mas não classificado: a fila de análise Qwen estava ocupada.",
+            "signals": candidate.get("signals", []),
+            "source": "SISTEMA",
+            "observed_at": candidate.get("observed_at"),
+        })
         write_jsonl(run_dir / "events.jsonl", {
             "event_id": candidate["event_id"],
             "observed_at": candidate["observed_at"],
@@ -1203,6 +1212,15 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                             )
                 except Exception as exc:
                     error = str(exc)
+                    emit_dashboard("DASHBOARD_EVENT", {
+                        "event_id": candidate["event_id"],
+                        "category": "unknown",
+                        "decision": "uncertain",
+                        "summary": f"Candidato detetado, mas não classificado pelo Qwen: {error[:180]}",
+                        "signals": candidate.get("signals", []),
+                        "source": "QWEN/ERRO",
+                        "observed_at": candidate.get("observed_at"),
+                    })
                 log_candidate_result(
                     run_dir, candidate, qwen_result, error, auto_save, saved_path
                 )
