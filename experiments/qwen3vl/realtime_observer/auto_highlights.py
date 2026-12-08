@@ -39,6 +39,7 @@ HUD_PATTERNS = {
     "double_kill": re.compile(r"\bDOUBLE\s+KILL\b", re.IGNORECASE),
     "victory": re.compile(r"\bVICTORY\b|\bWARZONE\s+WIN\b", re.IGNORECASE),
     "enemy_killed": re.compile(r"\bENEMY\s+KILLED\b", re.IGNORECASE),
+    "ordinal_kill": re.compile(r"\b([1-9])(?:ST|ND|RD|TH)\s+KILL\b", re.IGNORECASE),
     "one_shot_one_kill": re.compile(r"\bONE\s+SHOT\s*[,;:]?\s*ONE\s+KILL\b", re.IGNORECASE),
     "elimination": re.compile(r"\bELIMINAT(?:ION|ED)\b", re.IGNORECASE),
     "headshot": re.compile(r"\bHEADSHOT\b", re.IGNORECASE),
@@ -47,14 +48,16 @@ HUD_PATTERNS = {
 HUD_CATEGORY = {
     "squad_wipe": "squad_wipe", "triple_kill": "triple_kill",
     "double_kill": "double_kill", "victory": "victory",
-    "enemy_killed": "elimination", "one_shot_one_kill": "elimination",
-    "elimination": "elimination", "headshot": "headshot",
+    "enemy_killed": "elimination", "ordinal_kill": "elimination",
+    "one_shot_one_kill": "elimination", "elimination": "elimination",
+    "headshot": "headshot",
     "enemy_downed": "enemy_downed",
 }
 HUD_SCORE = {
     "squad_wipe": 5, "triple_kill": 5, "victory": 5,
-    "double_kill": 4, "enemy_killed": 4, "one_shot_one_kill": 4,
-    "elimination": 4, "headshot": 3, "enemy_downed": 3,
+    "double_kill": 4, "enemy_killed": 4, "ordinal_kill": 4,
+    "one_shot_one_kill": 4, "elimination": 4,
+    "headshot": 3, "enemy_downed": 3,
 }
 SCHEMA = {
     "type": "object",
@@ -167,8 +170,12 @@ class WindowsOCR:
         with Image.open(image_path) as source:
             full = source.convert("RGB")
             width, height = full.size
-            x0, y0 = int(width * 0.28), int(height * 0.05)
-            x1, y1 = width, int(height * 0.62)
+            # Warzone kill medals appear in the upper-right; the ordinal
+            # kill counter ("2ND/3RD/4TH KILL") is lower and near the centre.
+            # Enlarge a broad ROI containing both rather than cropping the
+            # lower kill counter out of the OCR pass.
+            x0, y0 = int(width * 0.35), int(height * 0.12)
+            x1, y1 = int(width * 0.99), int(height * 0.96)
             focus = full.crop((x0, y0, x1, y1))
             focus = ImageOps.autocontrast(focus, cutoff=1)
             focus = ImageEnhance.Contrast(focus).enhance(1.4)
@@ -223,6 +230,15 @@ def detect_hud_signals(text: str) -> list[str]:
     if not isinstance(text, str) or not text.strip():
         return []
     return [name for name, pattern in HUD_PATTERNS.items() if pattern.search(text)]
+
+
+def detected_kill_count(text: str) -> int | None:
+    """Return the largest ordinal kill count explicitly visible in the HUD."""
+    matches = [
+        int(match.group(1))
+        for match in re.finditer(r"\b([1-9])(?:ST|ND|RD|TH)\s+KILL\b", text or "", re.IGNORECASE)
+    ]
+    return max(matches) if matches else None
 
 
 def frame_dimensions(gameplay_region: str) -> tuple[int, int]:
@@ -281,11 +297,15 @@ def build_hud_picks(
         if end - start < 2:
             continue
         visible_text = " ".join(frame.ocr_text.split())[:240]
+        kill_count = detected_kill_count(frame.ocr_text)
         score = HUD_SCORE[best_signal]
+        if best_signal == "ordinal_kill" and kill_count is not None and kill_count >= 3:
+            score = 5
         detections.append({
             "frame_id": frame.id, "time_seconds": frame.seconds,
             "signals": signals, "text": visible_text, "score": score,
-            "category": category, "accepted": score >= minimum,
+            "category": category, "kill_count": kill_count,
+            "accepted": score >= minimum,
         })
         if score < minimum:
             continue
@@ -418,6 +438,14 @@ def ask_qwen(model: str, sheet: Path, frames: list[Frame], timeout: int) -> dict
         raise ValueError("JSON Qwen inválido.")
     return data
 
+CONFIRMED_KILL_EVIDENCE = re.compile(
+    r"\b(?:ELIMINATION|ELIMINATED|ENEMY\s+KILLED|DOUBLE\s+KILL|TRIPLE\s+KILL|"
+    r"[1-9](?:ST|ND|RD|TH)\s+KILL|SQUAD\s+WIPE)\b",
+    re.IGNORECASE,
+)
+DOWNED_EVIDENCE = re.compile(r"\bENEMY\s+DOWN(?:ED)?\b", re.IGNORECASE)
+
+
 def validate(data: dict[str, Any], frames: list[Frame], source: Path, duration: float,
              before: float, after: float, minimum: int, audio: bool) -> list[Pick]:
     lookup = {f.id: f for f in frames}
@@ -437,6 +465,17 @@ def validate(data: dict[str, Any], frames: list[Frame], source: Path, duration: 
             continue
         if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 240:
             continue
+        # The vision model sometimes incorrectly interprets ENEMY DOWNED as
+        # a confirmed elimination. Keep it as a down unless the returned
+        # visible evidence contains an explicit kill/elimination indicator.
+        if (
+            category in {"elimination", "double_kill", "triple_kill", "squad_wipe"}
+            and DOWNED_EVIDENCE.search(evidence)
+            and not CONFIRMED_KILL_EVIDENCE.search(evidence)
+        ):
+            category = "enemy_downed"
+            score = min(score, 3)
+            reason = "Derrube observado; eliminação não confirmada."
         seen.add(fid)
         f = lookup[fid]
         start, end = max(0.0, f.seconds - before), min(duration, f.seconds + after)
@@ -641,7 +680,8 @@ def main() -> int:
     parser.add_argument("--gameplay-region", choices=("bottom-half", "full"), default="bottom-half",
                         help="Usa a metade inferior (gameplay) ou o fotograma completo.")
     parser.add_argument("--before", type=float, default=6.0)
-    parser.add_argument("--after", type=float, default=6.0)
+    parser.add_argument("--after", type=float, default=14.0,
+                        help="Segundos adicionais depois do último evento (predefinição: 14).")
     parser.add_argument("--minimum-score", type=int, default=3, choices=(3, 4, 5))
     parser.add_argument("--maximum-highlights", type=int, default=10)
     parser.add_argument("--timeout", type=int, default=240)
