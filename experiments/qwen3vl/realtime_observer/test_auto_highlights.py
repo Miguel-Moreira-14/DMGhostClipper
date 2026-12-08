@@ -3,7 +3,8 @@ from pathlib import Path
 
 from auto_highlights import (
     Frame, Pick, build_hud_picks, build_video_filter, detect_hud_signals,
-    compact_retry_schema, detected_kill_count, hud_focus_box, merge_overlaps,
+    DEFAULT_AFTER_SECONDS, compact_retry_schema, detected_kill_count,
+    hud_focus_box, merge_overlaps,
     select_qwen_frames, validate,
 )
 
@@ -131,6 +132,15 @@ class AutoHighlightsTests(unittest.TestCase):
     def test_detects_ordinal_kill_count(self):
         self.assertIn("ordinal_kill", detect_hud_signals("470 XP ENEMY DOWNED 4TH KILL"))
         self.assertEqual(detected_kill_count("2ND KILL 3RD KILL 4TH KILL"), 4)
+
+    def test_default_postroll_ends_four_seconds_after_last_hud_signal(self):
+        frame = Frame("F0002", 10.0, Path("f2.jpg"), "HEADSHOT ELIMINATION")
+        picks, _ = build_hud_picks(
+            [frame], self.source, 58.0, 6.0, DEFAULT_AFTER_SECONDS, True
+        )
+        self.assertEqual(len(picks), 1)
+        self.assertEqual(picks[0].start, 4.0)
+        self.assertEqual(picks[0].end, 14.0)
 
     def test_fourth_kill_creates_candidate_with_extended_postroll(self):
         frame = Frame(
