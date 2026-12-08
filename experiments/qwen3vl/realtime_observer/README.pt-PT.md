@@ -133,7 +133,7 @@ Os caminhos são locais. As decisões são sugestões de seleção de clips, nã
 
 A análise usa **Windows OCR local + Qwen3-VL local**. O OCR percorre o HUD a cada segundo e identifica sinais explícitos como `ELIMINATION`, `DOUBLE KILL`, `TRIPLE KILL`, `SQUAD WIPE`, `VICTORY`, `HEADSHOT` ou `ONE SHOT ONE KILL`. Estes sinais criam candidatos directamente; o Qwen não pode vetar uma eliminação que o OCR tenha reconhecido. `ENEMY DOWN/DOWNED` continua classificado apenas como derrube, nunca como kill confirmada.
 
-Para vídeos verticais com webcam na metade superior e jogo na metade inferior, o extrator recorta primeiro a metade inferior. Assim, o HUD deixa de ficar reduzido pela imagem da webcam. O Qwen recebe uma amostra visual a cada 4 segundos, em folhas de contacto 2×2 com imagens maiores; o OCR continua a analisar todos os fotogramas amostrados a cada segundo. O Qwen também pode acrescentar momentos visuais sem texto HUD, mas pode omiti-los.
+Para vídeos verticais com webcam na metade superior e jogo na metade inferior, o extrator recorta primeiro a metade inferior. O OCR recebe a imagem completa do jogo e uma ampliação da zona habitual das medalhas/notificações HUD, com contraste e nitidez reforçados. O Qwen recebe uma amostra visual a cada segundo, em folhas de contacto 2×2; o OCR também analisa todos os fotogramas amostrados a cada segundo. O relatório guarda o texto OCR de cada amostra, incluindo quando não existem sinais reconhecidos. O Qwen também pode acrescentar momentos visuais sem texto HUD, mas pode omiti-los.
 
 Os candidatos próximos são fundidos, e as janelas seleccionadas usam por defeito 6 segundos antes e 6 segundos depois do sinal. O resultado é uma montagem vertical H.264/AAC a 1080×1920 e 60 FPS. Os originais são sempre só de leitura.
 
@@ -154,7 +154,7 @@ Para testar primeiro apenas o Backtrack em que houve a jogada, acrescenta `--fil
 & $python ".\experiments\qwen3vl\realtime_observer\auto_highlights.py" --input-dir "D:\OBS" --output-dir "D:\OBS\DMGhostHighlights" --file "Backtrack 2026-12-06 21-14-52.mp4"
 ```
 
-Por defeito, o OCR amostra a cada 1 segundo, o Qwen a cada 4 segundos, usa a metade inferior do vídeo e retém momentos com score mínimo 3. Podes analisar o fotograma completo com `--gameplay-region full`, ou aumentar a exigência para score 4 com `--minimum-score 4`. Os resultados ficam em `D:\OBS\DMGhostHighlights`: um MP4 final (apenas se houver momentos aprovados), uma pasta `analysis-...` com folhas de contacto, logs e `report.json`. Os ficheiros fonte nunca são movidos, renomeados nem apagados.
+Por defeito, o OCR e o Qwen amostram a cada 1 segundo, usa-se a metade inferior do vídeo e retêm-se momentos com score mínimo 3. Podes analisar o fotograma completo com `--gameplay-region full`, ou aumentar a exigência para score 4 com `--minimum-score 4`. Os resultados ficam em `D:\OBS\DMGhostHighlights`: um MP4 final (apenas se houver momentos aprovados), uma pasta `analysis-...` com folhas de contacto, logs e `report.json`. Os ficheiros fonte nunca são movidos, renomeados nem apagados.
 
 ## Feedback / aprendizagem
 
