@@ -23,7 +23,7 @@ echo.
 set "RESULT=%ERRORLEVEL%"
 echo.
 if "%RESULT%"=="0" (
-    echo Montagem concluida. Consulta D:\OBS\DMGhostHighlights.
+    echo Processo concluido. Consulta D:\OBS\DMGhostHighlights para ver o relatorio e a montagem, caso tenha sido criada.
 ) else (
     echo A montagem terminou com erro. Consulta a mensagem acima.
 )
