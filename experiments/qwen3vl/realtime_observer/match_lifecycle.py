@@ -28,11 +28,32 @@ ACTIVE_PATTERNS = (
     re.compile(r"\bSQUAD\s+ELIMINATED\b", re.IGNORECASE),
 )
 
+MENU_MAP_PATTERNS = (
+    re.compile(r"\bMATCH\s*STATUS\b", re.IGNORECASE),
+    re.compile(r"\bSCOREBOARD\b", re.IGNORECASE),
+    re.compile(r"\bGULAG\s+TIMER\b", re.IGNORECASE),
+    re.compile(r"\bCIRCLE\s+TIMER\b", re.IGNORECASE),
+    re.compile(r"\bLEGEND\b", re.IGNORECASE),
+    re.compile(r"\bSQUAD\s+PING\b", re.IGNORECASE),
+)
+
+
+def is_map_or_scoreboard(text: str) -> bool:
+    matches = {
+        index for index, pattern in enumerate(MENU_MAP_PATTERNS)
+        if pattern.search(text or "")
+    }
+    if 1 in matches and matches.intersection({0, 2, 3, 4, 5}):
+        return True
+    if 0 in matches and matches.intersection({2, 3, 4, 5}):
+        return True
+    return len(matches) >= 3
+
+
 END_PATTERNS = (
     re.compile(r"\bWARZONE\s+VICTORY\b", re.IGNORECASE),
     re.compile(r"\bMATCH\s+(?:SUMMARY|COMPLETE|COMPLETED|ENDED|RESULTS)\b", re.IGNORECASE),
     re.compile(r"\b(?:YOUR|FINAL)\s+PLACEMENT\b", re.IGNORECASE),
-    re.compile(r"\bRETURN\s+TO\s+LOBBY\b", re.IGNORECASE),
     re.compile(r"\bYOUR\s+SQUAD\s+(?:WAS\s+)?ELIMINATED\b", re.IGNORECASE),
     re.compile(r"\bGAME\s+OVER\b", re.IGNORECASE),
 )
@@ -54,6 +75,8 @@ def match_signal(text: str) -> tuple[str | None, str | None]:
         match = pattern.search(normalized)
         if match:
             return "end", match.group(0).upper()
+    if is_map_or_scoreboard(normalized):
+        return None, None
     for pattern in START_PATTERNS:
         match = pattern.search(normalized)
         if match:
