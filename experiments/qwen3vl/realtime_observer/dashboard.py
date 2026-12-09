@@ -193,6 +193,7 @@ class ObserverDashboard:
         self.center_status: tk.Label | None = None
         self.mode_file: Path | None = None
         self.recording_directory = ""
+        self.recording_directory_source = ""
         self.pending_recording_mode: str | None = None
         self.recording_folder_label: tk.Label | None = None
 
@@ -582,7 +583,10 @@ class ObserverDashboard:
                 fg=AMBER,
             )
         elif selected == "full":
-            directory_text = self.recording_directory or "seleciona a pasta de gravações do Aitum"
+            directory_text = self.recording_directory or (
+                self.recording_directory_source
+                or "seleciona a pasta que coincide com Aitum Recording Path"
+            )
             self.mode_caption.configure(
                 text=(
                     "Jogo completo: o Observer deteta início/fim, controla o Aitum Vertical "
@@ -626,11 +630,19 @@ class ObserverDashboard:
         self.recording_directory = str(Path(selected).resolve())
         if self.recording_folder_label is not None:
             self.recording_folder_label.configure(
-                text=f"PASTA AITUM: {self.recording_directory}", fg=GREEN
+                text=f"PASTA AITUM / PASTA A ANALISAR: {self.recording_directory}", fg=GREEN
             )
         self._write_recording_control()
+        self.mode_caption.configure(
+            text=(
+                "Pasta selecionada para localizar o ficheiro terminado. "
+                "Tem de coincidir com Aitum Vertical → Settings → Recording → Recording Path; "
+                "este seletor não altera a definição interna do plugin."
+            ),
+            fg=AMBER,
+        )
         self._refresh_mode_buttons()
-        self._set_log("Pasta de gravação do Aitum enviada ao Observer.", GREEN)
+        self._set_log("Pasta de gravação do Aitum enviada ao Observer; confirma que coincide com o Aitum.", AMBER)
 
     def _send_match_action(self, action: str) -> None:
         if action not in {"force_start", "force_end"}:
@@ -1016,13 +1028,15 @@ class ObserverDashboard:
                 self.mode_file = Path(payload["mode_file"]) if payload.get("mode_file") else None
                 self.recording_mode = str(payload.get("recording_mode") or "backtrack")
                 self.recording_directory = str(payload.get("recording_directory") or "")
+                self.recording_directory_source = str(payload.get("recording_directory_source") or "")
                 if self.recording_folder_label is not None:
+                    folder_text = (
+                        f"PASTA AITUM: {self.recording_directory}"
+                        if self.recording_directory else
+                        f"PASTA AITUM: {self.recording_directory_source or 'não encontrada — confirma as definições Aitum'}"
+                    )
                     self.recording_folder_label.configure(
-                        text=(
-                            f"PASTA AITUM: {self.recording_directory}"
-                            if self.recording_directory else
-                            "PASTA AITUM: não encontrada automaticamente — seleciona a pasta"
-                        ),
+                        text=folder_text,
                         fg=GREEN if self.recording_directory else AMBER,
                     )
                 self._apply_status(payload)
