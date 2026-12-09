@@ -1015,7 +1015,10 @@ class ObserverDashboard:
             elif event == "DASHBOARD_EVENT":
                 self._add_event(payload)
             elif event == "DASHBOARD_BATCH":
-                self._set_batch(payload)
+                if payload.get("clear") is True:
+                    self._clear_batch()
+                else:
+                    self._set_batch(payload)
             elif event == "DASHBOARD_CLIP":
                 if payload.get("accepted") is True:
                     self.clip_count += 1
