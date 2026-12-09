@@ -583,7 +583,7 @@ def parse_event_time(value: Any) -> datetime | None:
 
 def parse_backtrack_time(path: Path) -> datetime | None:
     match = re.search(
-        r"Backtrack\\s+(\\d{4}-\\d{2}-\\d{2})\\s+(\\d{2}-\\d{2}-\\d{2})",
+        r"Backtrack\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}-\d{2}-\d{2})",
         path.name, re.IGNORECASE,
     )
     if not match:
@@ -664,6 +664,10 @@ def match_backtracks_to_events(
             continue
         group = groups[index]
         confidence = max(0.0, min(1.0, 1.0 - deviation / max(expected_delay, 1.0)))
+        # Do not anchor when the timestamp relationship is too far from the
+        # 11–17s offset observed in the supplied session; leave it for fallback scan.
+        if confidence < 0.55:
+            continue
         result[filename] = {
             "event_ids": group["event_ids"],
             "observed_at": group["observed_at"],
@@ -765,6 +769,10 @@ def analyze(
     if not input_dir.is_dir():
         raise NotADirectoryError(input_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+    if events_jsonl is not None:
+        events_jsonl = events_jsonl.expanduser().resolve(strict=True)
+        if not events_jsonl.is_file():
+            raise FileNotFoundError(f"events.jsonl não é um ficheiro: {events_jsonl}")
     files = sorted(input_dir.glob("Backtrack*.mp4"), key=lambda p: (p.stat().st_mtime_ns, p.name.lower()))
     if names:
         wanted = {x.casefold() for x in names}
