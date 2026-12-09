@@ -136,11 +136,12 @@ Os clips são guardados na pasta configurada em Aitum Vertical → Settings → 
 
 No dashboard, seleciona **JOGO COMPLETO** em **MODO DE GRAVAÇÃO**. Este modo grava a canvas vertical completa do Aitum (1080×1920), tal como está composta no OBS: jogo/capturadora, webcam, overlays e restantes elementos visíveis.
 
-1. O Observer procura sinais de início de partida no HUD (por exemplo, WARMING UP, DEPLOYING e sinais de jogo ativo). Exige várias amostras OCR consecutivas antes de iniciar.
-2. Quando confirma o início, envia `start_recording` ao Aitum Vertical e verifica que o estado da canvas passou a `recording`.
-3. O fim é confirmado por vários sinais de resultados/fim de partida ou pelo regresso ao lobby. A mensagem genérica `SQUAD ELIMINATED` não termina a gravação, porque também pode ser uma equipa adversária eliminada.
-4. Depois de confirmar o fim, o Observer envia `stop_recording`, espera que o ficheiro estabilize e encaminha a gravação para o analisador local.
-5. O analisador percorre o vídeo completo com Windows OCR e envia amostras espaçadas ao Qwen local. Os momentos aprovados são exportados como **MP4 individuais verticais 1080×1920**, com som quando o original o contém. Os ficheiros originais ficam só de leitura.
+1. O Observer distingue o lobby parado, a procura de partida e a seleção de classe. O ecrã **SELECT CLASS / CASUAL RESURGENCE / REBIRTH ISLAND** é pré-lobby e não inicia a gravação.
+2. O início é confirmado por várias amostras OCR consecutivas. Além de WARMING UP / DEPLOYING / SQUAD DEPLOYED e sinais HUD de jogo ativo, o HUD de entrada no mapa (PING + PACKET LOSS, sem o ecrã SELECT CLASS) permite reconhecer a sequência do helicóptero mostrada nas referências.
+3. Durante a partida, os ecrãs de resultados — incluindo **3RD PLACE** e **MATCH SUMMARY / SCOREBOARD** — não fecham a gravação. O Observer mantém o vídeo completo até regressar ao menu principal parado.
+4. O fim é acionado **imediatamente na primeira amostra OCR** que corresponda ao menu principal específico: WARZONE + FIND A MATCH (ou CAMOS com controlos de navegação) + PARTY + ONLINE / VIEW ALL FRIENDS. O ecrã de procura de jogadores (**SEARCHING FOR PLAYERS / SEARCHING FOR A MATCH**) é excluído e não termina a gravação.
+5. Ao reconhecer esse menu, o Observer envia `stop_recording`, espera que o ficheiro estabilize e encaminha a gravação para o analisador local. A análise completa decorre depois do fecho da gravação.
+6. O analisador percorre o vídeo completo com Windows OCR e envia amostras espaçadas ao Qwen local. Os momentos aprovados são exportados como **MP4 individuais verticais 1080×1920**, com som quando o original o contém. Os ficheiros originais ficam só de leitura.
 
 A pasta de gravação é descoberta nas definições locais do Aitum e, quando necessário, na pasta de gravação do perfil OBS. Se não for identificada automaticamente, escolhe no dashboard a pasta exata configurada para a gravação da canvas Aitum. Essa escolha fica guardada em `%APPDATA%\\DMGhostClipperObserver\\config.json`; não altera automaticamente a pasta nas definições do plugin Aitum.
 
@@ -220,7 +221,7 @@ A primeira versão guarda um rasto de evidências e decisões, mas **não altera
 - Aitum Vertical não detetado: confirma que o plugin está ativo e que o OBS WebSocket está ligado; o diagnóstico mostra a versão.
 - Backtrack inativo: ativa o Backtrack nas definições do Aitum e confirma que a sua condição de arranque está satisfeita (Always on ou gravação/transmissão ativa). Isto afeta o modo Backtrack, não o modo Jogo completo.
 - Jogo completo não inicia: confirma que a pasta selecionada no dashboard é a pasta de gravação da canvas Aitum, que a canvas é 1080×1920 e que o Aitum não está já a gravar manualmente.
-- Jogo completo não termina: usa FORÇAR FIM ou revê o ocr-debug.jsonl para identificar o texto real do ecrã de resultados/lobby e ajustar os sinais do detetor.
+- Jogo completo não termina: revê o ocr-debug.jsonl e confirma se o OCR leu WARZONE, FIND A MATCH, CAMOS, PARTY e ONLINE / VIEW ALL FRIENDS no menu principal. A procura de partida não é o sinal de fim.
 - Gravação terminou sem clips: confirma o log analysis-process.log e report.json na pasta matches da sessão; a IA só exporta momentos com evidência suficiente, pelo que uma análise sem clips não significa que o ficheiro original se perdeu.
 - Clip Backtrack não aparece: confirma a pasta Backtrack Recording Path e a duração Backtrack Recording Length nas definições do Aitum. O pedido só é enviado após 10 segundos sem novos eventos; novos eventos reiniciam esta contagem.
 
