@@ -606,7 +606,7 @@ class ObserverDashboard:
             )
 
         if self.timer_title is not None:
-            if selected == "full":
+            if self.recording_mode == "full":
                 self.timer_title.configure(text="JOGO COMPLETO  /  ESTADO DA PARTIDA")
                 if self.timer_deadline is None:
                     self.timer_caption.configure(text="À espera de detetar o início da partida")
