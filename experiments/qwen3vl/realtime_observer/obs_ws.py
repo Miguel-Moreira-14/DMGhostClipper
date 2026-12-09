@@ -281,6 +281,16 @@ class ObsWebSocket:
         request_data = build_aitum_canvas_request(width, height, filename)
         return self.call_aitum_request("save_backtrack", request_data)
 
+    def start_aitum_backtrack(self, width: int, height: int) -> dict[str, Any]:
+        """Start the Backtrack buffer of one exact Aitum Vertical canvas."""
+        request_data = build_aitum_canvas_request(width, height)
+        return self.call_aitum_request("start_backtrack", request_data)
+
+    def stop_aitum_backtrack(self, width: int, height: int) -> dict[str, Any]:
+        """Stop the Backtrack buffer of one exact Aitum Vertical canvas."""
+        request_data = build_aitum_canvas_request(width, height)
+        return self.call_aitum_request("stop_backtrack", request_data)
+
     def start_aitum_recording(self, width: int, height: int) -> dict[str, Any]:
         """Start the recording output of one exact Aitum Vertical canvas."""
         request_data = build_aitum_canvas_request(width, height)
