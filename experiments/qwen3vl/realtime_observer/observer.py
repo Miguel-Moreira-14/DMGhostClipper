@@ -1018,6 +1018,52 @@ def finalize_candidate(
     )
 
 
+def log_full_mode_live_event(candidate: dict[str, Any], run_dir: Path) -> None:
+    """Log light OCR signals live; defer vision review until the full match has ended."""
+    signals = set(candidate.get("signals", []))
+    result = hud_trigger_result(candidate)
+    if "enemy_downed" in signals and not signals.intersection({
+        "enemy_killed", "elimination", "ordinal_kill", "one_shot_one_kill",
+        "double_kill", "triple_kill", "squad_wipe", "victory",
+    }):
+        category = "enemy_downed"
+        decision = "ignore"
+        summary = "Derrube detetado. A eliminação será verificada na análise da gravação completa."
+    elif result is not None:
+        category = str(result.get("category") or "unknown")
+        decision = "deferred"
+        summary = str(result.get("event_summary") or "Sinal HUD guardado para análise pós-partida.")
+    else:
+        category = "unknown"
+        decision = "deferred"
+        summary = "Atividade HUD detetada; será analisada na gravação completa após a partida."
+
+    emit_dashboard("DASHBOARD_EVENT", {
+        "event_id": candidate["event_id"],
+        "category": category,
+        "decision": decision,
+        "summary": summary,
+        "signals": candidate.get("signals", []),
+        "source": "OCR LIVE / ANÁLISE PÓS-PARTIDA",
+        "observed_at": candidate.get("observed_at"),
+    })
+    write_jsonl(run_dir / "events.jsonl", {
+        "event_id": candidate["event_id"],
+        "observed_at": candidate.get("observed_at"),
+        "elapsed_seconds": candidate.get("elapsed_seconds"),
+        "ocr_text": candidate.get("ocr_text", ""),
+        "ocr_signals": candidate.get("signals", []),
+        "decision": "deferred_to_match_analysis" if decision == "deferred" else "ignore",
+        "category": category,
+        "summary": summary,
+        "clip_saved": False,
+        "visual_confirmation": False,
+        "kill_confirmed": False,
+        "auto_save_enabled": False,
+        "recording_mode": "full",
+    })
+
+
 def read_recording_control(path: Path) -> dict[str, Any]:
     """Read the dashboard's atomic mode/control file; invalid writes are ignored."""
     try:
@@ -1717,12 +1763,15 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     candidate["elapsed_seconds"] = max(
                         0.0, candidate["last_seen_monotonic"] - candidate["first_seen_monotonic"]
                     )
-                    persist_candidate_images(candidate, run_dir)
-                    finalize_candidate(
-                        candidate, executor, config, pending,
-                        int(config["analysis"]["max_pending_qwen"]), run_dir,
-                        auto_save and recording_mode == "backtrack",
-                    )
+                    if recording_mode == "full":
+                        log_full_mode_live_event(candidate, run_dir)
+                    else:
+                        persist_candidate_images(candidate, run_dir)
+                        finalize_candidate(
+                            candidate, executor, config, pending,
+                            int(config["analysis"]["max_pending_qwen"]), run_dir,
+                            auto_save,
+                        )
 
                 if active_candidate is None:
                     active_candidate = {
@@ -1758,16 +1807,19 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 candidate["elapsed_seconds"] = max(
                     0.0, candidate["last_seen_monotonic"] - candidate["first_seen_monotonic"]
                 )
-                persist_candidate_images(candidate, run_dir)
-                finalize_candidate(
-                    candidate,
-                    executor,
-                    config,
-                    pending,
-                    int(config["analysis"]["max_pending_qwen"]),
-                    run_dir,
-                    auto_save and recording_mode == "backtrack",
-                )
+                if recording_mode == "full":
+                    log_full_mode_live_event(candidate, run_dir)
+                else:
+                    persist_candidate_images(candidate, run_dir)
+                    finalize_candidate(
+                        candidate,
+                        executor,
+                        config,
+                        pending,
+                        int(config["analysis"]["max_pending_qwen"]),
+                        run_dir,
+                        auto_save,
+                    )
 
             finished: list[tuple[Future[dict[str, Any]], dict[str, Any]]] = [
                 pair for pair in pending if pair[0].done()
@@ -1933,18 +1985,21 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 print(f"[JOGO COMPLETO] Falha ao fechar gravação no encerramento: {exc}", flush=True)
         if active_candidate is not None:
             try:
-                persist_candidate_images(active_candidate, run_dir)
-                finalize_candidate(
-                    active_candidate,
-                    executor,
-                    config,
-                    pending,
-                    int(config["analysis"]["max_pending_qwen"]),
-                    run_dir,
-                    auto_save,
-                )
+                if recording_mode == "full":
+                    log_full_mode_live_event(active_candidate, run_dir)
+                else:
+                    persist_candidate_images(active_candidate, run_dir)
+                    finalize_candidate(
+                        active_candidate,
+                        executor,
+                        config,
+                        pending,
+                        int(config["analysis"]["max_pending_qwen"]),
+                        run_dir,
+                        auto_save,
+                    )
             except Exception as exc:
-                print(f"[AVISO] Último candidato não foi colocado na fila Qwen: {exc}")
+                print(f"[AVISO] Último candidato não foi registado: {exc}")
         # Allow already submitted local Qwen analyses to finish and log their decisions.
         for future, candidate in pending:
             try:
