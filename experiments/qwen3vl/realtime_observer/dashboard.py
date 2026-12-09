@@ -82,6 +82,15 @@ def format_source_options(inputs: list[dict]) -> list[dict[str, str]]:
     return sorted(options, key=lambda item: item["label"].casefold())
 
 
+def next_recording_mode(current: str, clicked: str) -> str:
+    """Toggle one mode on/off; selecting the other mode switches exclusively."""
+    if clicked not in {"backtrack", "full"}:
+        raise ValueError(f"Modo de gravação inválido: {clicked}")
+    if current not in {"off", "backtrack", "full"}:
+        raise ValueError(f"Modo atual inválido: {current}")
+    return "off" if current == clicked else clicked
+
+
 def save_selected_source(config_path: Path, source_name: str) -> None:
     """Persist only the chosen OBS source without changing other settings."""
     source_name = str(source_name).strip()
@@ -548,7 +557,7 @@ class ObserverDashboard:
             self._set_log("O canal de controlo do modo ainda não está disponível.", AMBER)
             return
         payload = {
-            "mode": self.pending_recording_mode or self.recording_mode,
+            "mode": self.pending_recording_mode if self.pending_recording_mode is not None else self.recording_mode,
             "action": action,
             "command_id": uuid.uuid4().hex,
             "recording_directory": self.recording_directory,
@@ -569,22 +578,24 @@ class ObserverDashboard:
                 pass
 
     def _refresh_mode_buttons(self, pending_mode: str | None = None) -> None:
-        selected = pending_mode or self.recording_mode
+        selected = pending_mode if pending_mode is not None else self.recording_mode
+        backtrack_active = selected == "backtrack"
+        full_active = selected == "full"
         self.mode_buttons["backtrack"].configure(
-            text=("●  BACKTRACK  |  ATIVO" if selected == "backtrack" else "BACKTRACK"),
-            bg=("#351019" if selected == "backtrack" else "#171D27"),
-            fg=(TEXT if selected == "backtrack" else MUTED),
-            activebackground=("#4A1420" if selected == "backtrack" else "#202A38"),
+            text=("●  BACKTRACK  |  PARAR" if backtrack_active else "BACKTRACK  |  INICIAR"),
+            bg=("#351019" if backtrack_active else "#171D27"),
+            fg=(TEXT if backtrack_active else MUTED),
+            activebackground=("#4A1420" if backtrack_active else "#202A38"),
         )
         self.mode_buttons["full"].configure(
-            text=("●  JOGO COMPLETO  |  ATIVO" if selected == "full" else "JOGO COMPLETO"),
-            bg=("#351019" if selected == "full" else "#171D27"),
-            fg=(TEXT if selected == "full" else MUTED),
-            activebackground=("#4A1420" if selected == "full" else "#202A38"),
+            text=("●  JOGO COMPLETO  |  PARAR" if full_active else "JOGO COMPLETO  |  INICIAR"),
+            bg=("#351019" if full_active else "#171D27"),
+            fg=(TEXT if full_active else MUTED),
+            activebackground=("#4A1420" if full_active else "#202A38"),
         )
-        if pending_mode:
+        if pending_mode is not None:
             self.mode_caption.configure(
-                text=f"Modo {pending_mode.upper()} pedido. Será ativado quando a gravação da partida atual terminar.",
+                text=f"Modo {pending_mode.upper()} pedido. A terminar o modo anterior em segurança.",
                 fg=AMBER,
             )
         elif selected == "full":
@@ -594,14 +605,19 @@ class ObserverDashboard:
             )
             self.mode_caption.configure(
                 text=(
-                    "Jogo completo: o Observer deteta início/fim, controla o Aitum Vertical "
-                    "e analisa a gravação depois da partida. Pasta: " + directory_text
+                    "Jogo completo ativo: clica novamente para terminar a gravação atual "
+                    "e desligar este modo. Pasta: " + directory_text
                 ),
+                fg=TEXT,
+            )
+        elif selected == "backtrack":
+            self.mode_caption.configure(
+                text="Backtrack ativo: clica novamente para parar o buffer Aitum e desligar este modo.",
                 fg=TEXT,
             )
         else:
             self.mode_caption.configure(
-                text="Backtrack: mantém o buffer Aitum e guarda clips após eventos confirmados.",
+                text="Modos desligados. Clica em BACKTRACK ou JOGO COMPLETO para iniciar.",
                 fg=MUTED,
             )
 
@@ -611,23 +627,32 @@ class ObserverDashboard:
                 if self.timer_deadline is None:
                     self.timer_caption.configure(text="À espera de detetar o início da partida")
                     self.timer_value.configure(text="READY", fg=TEXT)
-            else:
+            elif self.recording_mode == "backtrack":
                 self.timer_title.configure(text="PRÓXIMO CLIP  /  JANELA DE SILÊNCIO")
                 if self.timer_deadline is None:
                     self.timer_caption.configure(text="À espera do primeiro evento")
                     self.timer_value.configure(text="—", fg=TEXT)
+            else:
+                self.timer_title.configure(text="CAPTURA DESLIGADA")
+                if self.timer_deadline is None:
+                    self.timer_caption.configure(text="Backtrack e Jogo Completo estão parados.")
+                    self.timer_value.configure(text="OFF", fg=MUTED)
 
     def _select_recording_mode(self, mode: str) -> None:
         if mode not in {"backtrack", "full"}:
             return
-        self.recording_mode = mode
+        target = next_recording_mode(self.recording_mode, mode)
+        self.recording_mode = target
         self.pending_recording_mode = None
         self._refresh_mode_buttons()
         self._write_recording_control()
-        self._set_log(
-            "Modo Jogo completo solicitado." if mode == "full" else "Modo Backtrack solicitado.",
-            GREEN,
-        )
+        if target == "off":
+            message = f"Paragem do modo {mode.upper()} solicitada."
+            color = AMBER
+        else:
+            message = f"Arranque do modo {target.upper()} solicitado."
+            color = GREEN
+        self._set_log(message, color)
 
     def _choose_recording_folder(self) -> None:
         initial = self.recording_directory or str(Path.home())
@@ -1195,10 +1220,10 @@ class ObserverDashboard:
         self._set_status("observer", payload.get("observer") is True, "ONLINE" if payload.get("observer") else "PARADO")
         mode = payload.get("recording_mode")
         pending_mode = payload.get("pending_recording_mode")
-        if mode in {"backtrack", "full"}:
+        if mode in {"off", "backtrack", "full"}:
             self.recording_mode = str(mode)
             self.pending_recording_mode = (
-                str(pending_mode) if pending_mode in {"backtrack", "full"} else None
+                str(pending_mode) if pending_mode in {"off", "backtrack", "full"} else None
             )
             self._refresh_mode_buttons(self.pending_recording_mode)
         directory = str(payload.get("recording_directory") or "")
