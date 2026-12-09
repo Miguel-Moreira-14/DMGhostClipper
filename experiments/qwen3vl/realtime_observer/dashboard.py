@@ -1062,11 +1062,17 @@ class ObserverDashboard:
             elif event == "DASHBOARD_MATCH":
                 status = str(payload.get("status") or "")
                 match_id = str(payload.get("match_id") or "")
-                if status in {"recording", "match_started"}:
+                if status == "match_started":
+                    self._set_status("recording", False, "INÍCIO DETETADO")
+                    self._set_log(
+                        f"Início da partida detetado: {payload.get('signal', 'sinal confirmado')}. "
+                        "A confirmar o arranque da gravação Aitum.",
+                        AMBER,
+                    )
+                elif status == "recording":
                     self._set_status("recording", True, "A GRAVAR JOGO")
                     self._set_log(
-                        f"Partida detetada: {payload.get('signal', 'sinal confirmado')}. "
-                        "Aitum Vertical está a gravar.",
+                        f"Partida {match_id}: Aitum Vertical está a gravar.",
                         GREEN,
                     )
                 elif status in {"closing", "analysing", "match_ended"}:
@@ -1083,6 +1089,11 @@ class ObserverDashboard:
                         )
                     self._refresh_mode_buttons()
                 elif status == "error":
+                    error_event = str(payload.get("event") or "")
+                    if error_event in {"start_failed", "file_not_found", "invalid_recording_directory"}:
+                        self._set_status("recording", False, "FALHA GRAVAÇÃO")
+                    elif error_event == "stop_failed":
+                        self._set_status("recording", True, "PARAGEM PENDENTE")
                     self._set_log(
                         str(payload.get("error") or payload.get("message") or "Erro na gravação da partida."),
                         RED,
@@ -1174,7 +1185,7 @@ class ObserverDashboard:
         dot, main, detail = self.status_widgets["clips"]
         main.configure(text=str(self.clip_count), fg=TEXT)
         dot.configure(fg=GREEN)
-        detail.configure(text="Pedidos aceites pelo Aitum")
+        detail.configure(text="Clips guardados / gerados")
 
     def _set_batch(self, payload: dict) -> None:
         remaining = max(0.0, float(payload.get("remaining_seconds", 10.0)))
