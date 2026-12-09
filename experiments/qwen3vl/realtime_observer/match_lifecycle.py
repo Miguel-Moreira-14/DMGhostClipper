@@ -33,7 +33,7 @@ END_PATTERNS = (
     re.compile(r"\bMATCH\s+(?:SUMMARY|COMPLETE|COMPLETED|ENDED|RESULTS)\b", re.IGNORECASE),
     re.compile(r"\b(?:YOUR|FINAL)\s+PLACEMENT\b", re.IGNORECASE),
     re.compile(r"\bRETURN\s+TO\s+LOBBY\b", re.IGNORECASE),
-    re.compile(r"\bSQUAD\s+(?:WAS\s+)?ELIMINATED\b", re.IGNORECASE),
+    re.compile(r"\bYOUR\s+SQUAD\s+(?:WAS\s+)?ELIMINATED\b", re.IGNORECASE),
     re.compile(r"\bGAME\s+OVER\b", re.IGNORECASE),
 )
 
