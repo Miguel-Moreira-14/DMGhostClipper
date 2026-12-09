@@ -1314,6 +1314,18 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
     active_candidate: dict[str, Any] | None = None
     run_started = time.monotonic()
     stop_file = run_dir / ".dashboard-stop"
+    mode_control_file = run_dir / ".recording-mode.json"
+    mode_control_file.write_text(json.dumps({
+        "mode": "backtrack", "action": "none", "command_id": "initial",
+        "recording_directory": "",
+    }, ensure_ascii=False), encoding="utf-8")
+    recording_mode = "backtrack"
+    pending_recording_mode: str | None = None
+    last_mode_command_id = "initial"
+    recording_directory: Path | None = None
+    recording_directory_source = "não identificada"
+    match_detector = MatchLifecycleDetector(window_size=5, start_confirmations=3, end_confirmations=3)
+    active_match_recording: dict[str, Any] | None = None
     pending: list[tuple[Future[dict[str, Any]], dict[str, Any]]] = []
     scheduled_save: dict[str, Any] | None = None
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="qwen-review")
@@ -1322,6 +1334,184 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
     last_debug_ocr_text = ""
     next_tick = time.monotonic()
     stop_reason = "normal"
+
+    def begin_detected_match(signal: str, origin: str = "ocr") -> None:
+        nonlocal active_match_recording
+        if recording_mode != "full":
+            return
+        try:
+            active_match_recording = start_owned_match_recording(
+                obs, config, recording_directory
+            )
+            if active_match_recording is None:
+                emit_dashboard("DASHBOARD_MATCH", {
+                    "status": "external_recording",
+                    "signal": signal,
+                    "message": "O Aitum já estava a gravar; o Observer não assumiu controlo.",
+                })
+                return
+            record = {
+                "match_id": active_match_recording["match_id"],
+                "event": "recording_started",
+                "signal": signal,
+                "origin": origin,
+                "recording_directory": str(recording_directory),
+                "canvas_width": int(config["aitum"]["canvas_width"]),
+                "canvas_height": int(config["aitum"]["canvas_height"]),
+            }
+            save_match_record(run_dir, record)
+            emit_dashboard("DASHBOARD_MATCH", {
+                "status": "recording",
+                "event": "started",
+                "match_id": active_match_recording["match_id"],
+                "signal": signal,
+                "recording_directory": str(recording_directory),
+            })
+        except Exception as exc:
+            active_match_recording = None
+            emit_dashboard("DASHBOARD_MATCH", {
+                "status": "error",
+                "event": "start_failed",
+                "signal": signal,
+                "error": str(exc),
+            })
+            print(f"[JOGO COMPLETO] Não foi possível iniciar: {exc}", flush=True)
+
+    def finish_detected_match(signal: str, origin: str = "ocr") -> None:
+        nonlocal active_match_recording, recording_mode, pending_recording_mode
+        recording = active_match_recording
+        if recording and recording.get("owned") is True:
+            match_id = str(recording["match_id"])
+            emit_dashboard("DASHBOARD_MATCH", {
+                "status": "closing",
+                "event": "stopping",
+                "match_id": match_id,
+                "signal": signal,
+            })
+            try:
+                videos, stopped_at = stop_owned_match_recording(obs, config, recording)
+                save_match_record(run_dir, {
+                    "match_id": match_id,
+                    "event": "recording_stopped",
+                    "signal": signal,
+                    "origin": origin,
+                    "stopped_at": datetime.fromtimestamp(stopped_at).astimezone().isoformat(),
+                    "videos": [str(path) for path in videos],
+                })
+                active_match_recording = None
+                if videos:
+                    emit_dashboard("DASHBOARD_MATCH", {
+                        "status": "analysing",
+                        "event": "stopped",
+                        "match_id": match_id,
+                        "videos": [str(path) for path in videos],
+                    })
+                    launch_match_analysis(videos, run_dir, config, match_id)
+                else:
+                    emit_dashboard("DASHBOARD_MATCH", {
+                        "status": "error",
+                        "event": "file_not_found",
+                        "match_id": match_id,
+                        "message": "A gravação terminou, mas não encontrei um novo ficheiro na pasta configurada do Aitum.",
+                        "recording_directory": str(recording["directory"]),
+                    })
+                    print(
+                        f"[JOGO COMPLETO] Não encontrei o ficheiro final em {recording['directory']}.",
+                        flush=True,
+                    )
+            except Exception as exc:
+                active_match_recording = None
+                emit_dashboard("DASHBOARD_MATCH", {
+                    "status": "error",
+                    "event": "stop_failed",
+                    "match_id": match_id,
+                    "error": str(exc),
+                })
+                print(f"[JOGO COMPLETO] Falha ao fechar gravação {match_id}: {exc}", flush=True)
+
+        if pending_recording_mode is not None:
+            recording_mode = pending_recording_mode
+            pending_recording_mode = None
+            emit_dashboard("DASHBOARD_STATUS", {
+                "observer": True,
+                "recording_mode": recording_mode,
+                "pending_recording_mode": None,
+                "aitum_connected": aitum_connected,
+                "backtrack": backtrack_active,
+                "recording": False,
+                "recording_directory": str(recording_directory) if recording_directory else "",
+                "match_state": "idle",
+            })
+
+    def apply_recording_control(control: dict[str, Any]) -> None:
+        nonlocal recording_mode, pending_recording_mode, recording_directory, recording_directory_source
+        nonlocal last_mode_command_id
+        command_id = str(control.get("command_id") or "")
+        if not command_id or command_id == last_mode_command_id:
+            return
+        last_mode_command_id = command_id
+
+        requested_directory = str(control.get("recording_directory") or "").strip()
+        if requested_directory:
+            candidate = Path(os.path.expandvars(requested_directory)).expanduser()
+            if candidate.is_dir():
+                recording_directory = candidate.resolve()
+                recording_directory_source = "selecionada no dashboard"
+                emit_dashboard("DASHBOARD_MATCH", {
+                    "status": "folder_ready",
+                    "recording_directory": str(recording_directory),
+                })
+            else:
+                emit_dashboard("DASHBOARD_MATCH", {
+                    "status": "error",
+                    "event": "invalid_recording_directory",
+                    "error": f"A pasta não existe: {candidate}",
+                })
+
+        requested_mode = control.get("mode")
+        if requested_mode in {"backtrack", "full"} and requested_mode != recording_mode:
+            if active_match_recording and active_match_recording.get("owned") is True and requested_mode != "full":
+                pending_recording_mode = requested_mode
+                emit_dashboard("DASHBOARD_STATUS", {
+                    "observer": True,
+                    "recording_mode": recording_mode,
+                    "pending_recording_mode": pending_recording_mode,
+                    "match_state": "recording",
+                    "recording_directory": str(recording_directory) if recording_directory else "",
+                    "aitum_connected": aitum_connected,
+                    "backtrack": backtrack_active,
+                    "recording": True,
+                })
+                print(
+                    f"[MODO] {requested_mode} ficará ativo depois de fechar a partida atual.",
+                    flush=True,
+                )
+            else:
+                recording_mode = requested_mode
+                pending_recording_mode = None
+                emit_dashboard("DASHBOARD_STATUS", {
+                    "observer": True,
+                    "recording_mode": recording_mode,
+                    "pending_recording_mode": None,
+                    "match_state": "in_match" if match_detector.in_match else "idle",
+                    "recording_directory": str(recording_directory) if recording_directory else "",
+                    "aitum_connected": aitum_connected,
+                    "backtrack": backtrack_active,
+                    "recording": bool(active_match_recording),
+                })
+                print(f"[MODO] Selecionado: {recording_mode}.", flush=True)
+                if recording_mode == "full" and match_detector.in_match and not active_match_recording:
+                    begin_detected_match(match_detector.last_signal or "JOGO JÁ EM CURSO", "mode_switch")
+
+        action = str(control.get("action") or "none")
+        if action == "force_start":
+            if recording_mode == "full" and not match_detector.in_match:
+                transition = match_detector.force_start("INÍCIO MANUAL")
+                begin_detected_match(transition.signal, "manual")
+        elif action == "force_end":
+            if match_detector.in_match:
+                transition = match_detector.force_end("FIM MANUAL")
+                finish_detected_match(transition.signal, "manual")
 
     try:
         obs.connect()
@@ -1384,12 +1574,33 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             aitum_connected = False
             print(f"[AITUM] Não detetado nesta sessão: {exc}")
 
-        if auto_save and not backtrack_active:
-            raise RuntimeError(
-                "O Aitum Vertical foi detetado, mas o Backtrack não está ativo. "
-                "Ativa o Backtrack no painel Aitum Vertical antes de usar -AutoSave. "
-                "O observador não vai iniciar nem alterar o buffer por ti."
+        if not backtrack_active:
+            print(
+                "[AVISO AITUM] Backtrack não está ativo. "
+                "O modo Jogo completo continua disponível.",
+                flush=True,
             )
+
+        try:
+            recording_directory, recording_directory_source = discover_aitum_recording_directory(
+                os.environ.get("APPDATA", str(Path.home())),
+                int(config["aitum"]["canvas_width"]),
+                int(config["aitum"]["canvas_height"]),
+                fallback=obs.get_record_directory,
+                override=config["recording"]["directory"] or None,
+            )
+            if recording_directory:
+                print(
+                    f"[AITUM] Pasta de gravação vertical: {recording_directory} "
+                    f"({recording_directory_source})",
+                    flush=True,
+                )
+            else:
+                print(f"[AITUM] Pasta de gravação vertical não identificada: {recording_directory_source}", flush=True)
+        except Exception as exc:
+            recording_directory = None
+            recording_directory_source = str(exc)
+            print(f"[AITUM] Não foi possível descobrir a pasta de gravação: {exc}", flush=True)
         if not auto_save:
             print("[AITUM] Modo de observação: nenhum Backtrack será guardado.")
 
@@ -1403,6 +1614,12 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             "canvas_width": int(config["aitum"]["canvas_width"]),
             "canvas_height": int(config["aitum"]["canvas_height"]),
             "stop_file": str(stop_file),
+            "mode_file": str(mode_control_file),
+            "recording_mode": recording_mode,
+            "pending_recording_mode": None,
+            "recording_directory": str(recording_directory) if recording_directory else "",
+            "recording_directory_source": recording_directory_source,
+            "match_state": "idle",
         })
         last_status_poll = time.monotonic()
 
@@ -1441,6 +1658,47 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             )
             now = time.monotonic()
 
+            control = read_recording_control(mode_control_file)
+            apply_recording_control(control)
+            transition = match_detector.observe(ocr_text)
+            if transition is not None:
+                if transition.event == "started":
+                    save_match_record(run_dir, {
+                        "event": "match_detected",
+                        "signal": transition.signal,
+                        "confirmations": transition.confirmations,
+                        "recording_mode": recording_mode,
+                    })
+                    emit_dashboard("DASHBOARD_MATCH", {
+                        "status": "match_started",
+                        "event": "detected_start",
+                        "signal": transition.signal,
+                        "recording_mode": recording_mode,
+                    })
+                    print(
+                        f"[PARTIDA] Início confirmado por OCR: {transition.signal}.",
+                        flush=True,
+                    )
+                    begin_detected_match(transition.signal)
+                elif transition.event == "ended":
+                    save_match_record(run_dir, {
+                        "event": "match_detected_end",
+                        "signal": transition.signal,
+                        "confirmations": transition.confirmations,
+                        "recording_mode": recording_mode,
+                    })
+                    emit_dashboard("DASHBOARD_MATCH", {
+                        "status": "match_ended",
+                        "event": "detected_end",
+                        "signal": transition.signal,
+                        "recording_mode": recording_mode,
+                    })
+                    print(
+                        f"[PARTIDA] Fim confirmado por OCR: {transition.signal}.",
+                        flush=True,
+                    )
+                    finish_detected_match(transition.signal)
+
             group_gap = float(config["analysis"]["candidate_group_gap_seconds"])
             if signals:
                 # A continuous HUD toast remains one candidate even when OCR
@@ -1457,7 +1715,8 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     persist_candidate_images(candidate, run_dir)
                     finalize_candidate(
                         candidate, executor, config, pending,
-                        int(config["analysis"]["max_pending_qwen"]), run_dir, auto_save
+                        int(config["analysis"]["max_pending_qwen"]), run_dir,
+                        auto_save and recording_mode == "backtrack",
                     )
 
                 if active_candidate is None:
@@ -1502,7 +1761,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     pending,
                     int(config["analysis"]["max_pending_qwen"]),
                     run_dir,
-                    auto_save,
+                    auto_save and recording_mode == "backtrack",
                 )
 
             finished: list[tuple[Future[dict[str, Any]], dict[str, Any]]] = [
@@ -1525,7 +1784,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                             "source": "QWEN",
                             "observed_at": candidate.get("observed_at"),
                         })
-                    if auto_save and qwen_result.get("decision") == "save_clip":
+                    if auto_save and recording_mode == "backtrack" and qwen_result.get("decision") == "save_clip":
                         quiet_seconds = float(config["analysis"]["clip_quiet_seconds"])
                         scheduled_save, merged = queue_clip_batch(
                             scheduled_save, candidate, qwen_result, quiet_seconds
@@ -1562,11 +1821,12 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                         "observed_at": candidate.get("observed_at"),
                     })
                 log_candidate_result(
-                    run_dir, candidate, qwen_result, error, auto_save, saved_path
+                    run_dir, candidate, qwen_result, error,
+                    auto_save and recording_mode == "backtrack", saved_path
                 )
 
             current_now = time.monotonic()
-            if clip_batch_is_ready(
+            if recording_mode == "backtrack" and clip_batch_is_ready(
                 scheduled_save,
                 current_now,
                 active_candidate is not None,
@@ -1617,6 +1877,11 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                         "streaming": live_status.get("streaming") is True,
                         "canvas_width": int(config["aitum"]["canvas_width"]),
                         "canvas_height": int(config["aitum"]["canvas_height"]),
+                        "recording_mode": recording_mode,
+                        "pending_recording_mode": pending_recording_mode,
+                        "recording_directory": str(recording_directory) if recording_directory else "",
+                        "match_state": "recording" if match_detector.in_match else "idle",
+                        "match_recording_owned": bool(active_match_recording and active_match_recording.get("owned")),
                     })
                 except Exception as status_exc:
                     emit_dashboard("DASHBOARD_STATUS", {
@@ -1642,6 +1907,25 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
         stop_reason = "error"
         raise
     finally:
+        if active_match_recording and active_match_recording.get("owned") is True:
+            try:
+                match_id = str(active_match_recording["match_id"])
+                videos, stopped_at = stop_owned_match_recording(obs, config, active_match_recording)
+                save_match_record(run_dir, {
+                    "match_id": match_id,
+                    "event": "recording_stopped_on_observer_shutdown",
+                    "stopped_at": datetime.fromtimestamp(stopped_at).astimezone().isoformat(),
+                    "videos": [str(path) for path in videos],
+                })
+                if videos:
+                    launch_match_analysis(videos, run_dir, config, match_id)
+                emit_dashboard("DASHBOARD_MATCH", {
+                    "status": "stopped_on_shutdown",
+                    "match_id": match_id,
+                    "videos": [str(path) for path in videos],
+                })
+            except Exception as exc:
+                print(f"[JOGO COMPLETO] Falha ao fechar gravação no encerramento: {exc}", flush=True)
         if active_candidate is not None:
             try:
                 persist_candidate_images(active_candidate, run_dir)
@@ -1725,6 +2009,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             "ended_at": utc_now(),
             "stop_reason": stop_reason,
             "auto_save": auto_save,
+            "recording_mode": recording_mode,
             "obs_source": source_name,
             "model": config["ollama"]["model"],
         })
