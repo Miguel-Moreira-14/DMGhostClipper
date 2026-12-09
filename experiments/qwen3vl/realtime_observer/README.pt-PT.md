@@ -74,7 +74,7 @@ O instalador cria `experiments/qwen3vl/realtime_observer/.venv`, instala as depe
 2. Em Tools / Ferramentas → WebSocket Server Settings, ativar o servidor WebSocket.
 3. Manter a porta local 4455 (por defeito) e definir uma palavra-passe.
 4. Na lista de fontes OBS, confirmar que existe uma fonte direta de captura do Warzone (normalmente Game Capture). Evitar escolher a cena inteira com webcam, alertas ou overlays.
-5. No Aitum Vertical → Settings → General, confirma a resolução da canvas (por defeito 1080×1920). Para Backtrack, ativa o buffer, define a duração em 60 segundos e confirma a Backtrack Recording Path. Para Jogo completo, confirma também a pasta de gravação da canvas vertical e que o Aitum consegue iniciar/parar a gravação dessa canvas. O Observer não altera a composição da cena nem a duração do Backtrack.
+5. No Aitum Vertical → Settings → General, confirma a resolução da canvas (por defeito 1080×1920) e a Backtrack Recording Path. **Para o Observer controlar o Backtrack, desativa "Backtrack runs while streaming/recording" e deixa o botão Always On do dock desligado.** O Aitum reativa automaticamente o buffer depois de um comando de paragem quando essa opção está ativa e o OBS continua a transmitir/gravar; nesse estado, o Observer não consegue mantê-lo desligado. Com o arranque automático desativado, o Observer liga/desliga o buffer através do WebSocket quando selecionas BACKTRACK. Mantém a duração em 60 segundos. Para Jogo completo, confirma também a pasta de gravação da canvas vertical e que o Aitum consegue iniciar/parar a gravação dessa canvas. O Observer não altera a composição da cena nem a duração do Backtrack.
 
 ## Selecionar a fonte OBS no Observer
 
@@ -219,7 +219,7 @@ A primeira versão guarda um rasto de evidências e decisões, mas **não altera
 - Ollama/modelo indisponível: inicia o Ollama e confirma ollama list; não é feito qualquer download automático.
 - Windows OCR sem inglês: instala English (United States) em Settings → Time & language → Language & region → Language options → Basic typing / Optical character recognition, quando disponível.
 - Aitum Vertical não detetado: confirma que o plugin está ativo e que o OBS WebSocket está ligado; o diagnóstico mostra a versão.
-- Backtrack inativo: ativa o Backtrack nas definições do Aitum e confirma que a sua condição de arranque está satisfeita (Always on ou gravação/transmissão ativa). Isto afeta o modo Backtrack, não o modo Jogo completo.
+- Backtrack volta a arrancar depois de PARAR: desativa "Backtrack runs while streaming/recording" em Aitum Vertical → Settings → General → Backtrack e confirma que o botão Always On do dock está desligado. O próprio Aitum volta a chamar CheckReplayBuffer(true) depois de parar quando a condição automática está ativa; o Observer apresenta um aviso quando consegue ler essa configuração.
 - Jogo completo não inicia: confirma que a pasta selecionada no dashboard é a pasta de gravação da canvas Aitum, que a canvas é 1080×1920 e que o Aitum não está já a gravar manualmente.
 - Jogo completo não termina: revê o ocr-debug.jsonl e confirma se o OCR leu WARZONE, FIND A MATCH, CAMOS, PARTY e ONLINE / VIEW ALL FRIENDS no menu principal. A procura de partida não é o sinal de fim.
 - Gravação terminou sem clips: confirma o log analysis-process.log e report.json na pasta matches da sessão; a IA só exporta momentos com evidência suficiente, pelo que uma análise sem clips não significa que o ficheiro original se perdeu.

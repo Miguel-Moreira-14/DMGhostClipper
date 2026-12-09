@@ -7,6 +7,7 @@ from pathlib import Path
 from match_recording import (
     build_match_analyzer_command,
     discover_aitum_recording_directory,
+    read_aitum_backtrack_auto_start,
     deduplicate_remuxed_recordings,
     snapshot_video_files,
     wait_for_new_recordings,
@@ -14,6 +15,43 @@ from match_recording import (
 
 
 class MatchRecordingHelpersTests(unittest.TestCase):
+    def test_reads_backtrack_auto_start_for_exact_canvas(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            plugin = root / "AppData" / "obs-studio" / "plugin_config" / "vertical-canvas"
+            plugin.mkdir(parents=True)
+            config_file = plugin / "config.json"
+            config_file.write_text(json.dumps({
+                "canvas": [
+                    {"width": 720, "height": 1280, "backtrack": False},
+                    {"width": 1080, "height": 1920, "backtrack": True},
+                ]
+            }), encoding="utf-8")
+            enabled, source = read_aitum_backtrack_auto_start(
+                root / "AppData", 1080, 1920
+            )
+        self.assertIs(enabled, True)
+        self.assertEqual(source, str(config_file))
+
+    def test_reads_disabled_backtrack_auto_start_for_exact_canvas(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            plugin = root / "AppData" / "obs-studio" / "plugin_config" / "vertical-canvas"
+            plugin.mkdir(parents=True)
+            (plugin / "config.json").write_text(json.dumps({
+                "canvas": [{"width": 1080, "height": 1920, "backtrack": False}]
+            }), encoding="utf-8")
+            enabled, _source = read_aitum_backtrack_auto_start(
+                root / "AppData", 1080, 1920
+            )
+        self.assertIs(enabled, False)
+
+    def test_missing_aitum_config_returns_unknown_not_false(self):
+        with tempfile.TemporaryDirectory() as folder:
+            enabled, source = read_aitum_backtrack_auto_start(folder, 1080, 1920)
+        self.assertIsNone(enabled)
+        self.assertIn("não encontrada", source)
+
     def test_discovers_record_path_for_matching_aitum_canvas(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

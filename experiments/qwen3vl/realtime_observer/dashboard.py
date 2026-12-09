@@ -197,6 +197,8 @@ class ObserverDashboard:
         self.stat_labels: dict[str, tk.Label] = {}
         self.event_counter = 0
         self.recording_mode = "backtrack"
+        self.backtrack_auto_start: bool | None = None
+        self.backtrack_auto_start_source = ""
         self.mode_buttons: dict[str, tk.Button] = {}
         self.mode_caption: tk.Label | None = None
         self.center_status: tk.Label | None = None
@@ -619,6 +621,18 @@ class ObserverDashboard:
             self.mode_caption.configure(
                 text="Modos desligados. Clica em BACKTRACK ou JOGO COMPLETO para iniciar.",
                 fg=MUTED,
+            )
+
+        if self.backtrack_auto_start is True:
+            warning = (
+                "AVISO: O Aitum tem o arranque automático de Backtrack ativo. "
+                "Pode reativar o buffer depois de PARAR enquanto o OBS transmite/grava. "
+                "Desativa 'Backtrack runs while streaming/recording' em Aitum Vertical → "
+                "Settings → General → Backtrack e desliga também Always On no dock."
+            )
+            self.mode_caption.configure(
+                text=self.mode_caption.cget("text") + "\n" + warning,
+                fg=AMBER,
             )
 
         if self.timer_title is not None:
@@ -1069,6 +1083,9 @@ class ObserverDashboard:
                 self.stop_file = Path(payload["stop_file"]) if payload.get("stop_file") else None
                 self.mode_file = Path(payload["mode_file"]) if payload.get("mode_file") else None
                 self.recording_mode = str(payload.get("recording_mode") or "backtrack")
+                auto_start = payload.get("backtrack_auto_start")
+                self.backtrack_auto_start = auto_start if isinstance(auto_start, bool) else None
+                self.backtrack_auto_start_source = str(payload.get("backtrack_auto_start_source") or "")
                 self.recording_directory = str(payload.get("recording_directory") or "")
                 self.recording_directory_source = str(payload.get("recording_directory_source") or "")
                 if self.recording_folder_label is not None:
@@ -1218,6 +1235,10 @@ class ObserverDashboard:
 
     def _apply_status(self, payload: dict) -> None:
         self._set_status("observer", payload.get("observer") is True, "ONLINE" if payload.get("observer") else "PARADO")
+        if "backtrack_auto_start" in payload:
+            auto_start = payload.get("backtrack_auto_start")
+            self.backtrack_auto_start = auto_start if isinstance(auto_start, bool) else None
+            self.backtrack_auto_start_source = str(payload.get("backtrack_auto_start_source") or "")
         mode = payload.get("recording_mode")
         pending_mode = payload.get("pending_recording_mode")
         if mode in {"off", "backtrack", "full"}:

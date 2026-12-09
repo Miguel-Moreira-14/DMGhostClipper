@@ -26,6 +26,7 @@ from match_lifecycle import MatchLifecycleDetector
 from match_recording import (
     build_match_analyzer_command,
     discover_aitum_recording_directory,
+    read_aitum_backtrack_auto_start,
     run_match_analyzer,
     snapshot_video_files,
     wait_for_new_recordings,
@@ -1406,6 +1407,8 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
     last_mode_command_id = "initial"
     recording_directory: Path | None = None
     recording_directory_source = "não identificada"
+    aitum_backtrack_auto_start: bool | None = None
+    aitum_backtrack_config_source = "não identificada"
     match_detector = MatchLifecycleDetector(window_size=5, start_confirmations=3, end_confirmations=3)
     active_match_recording: dict[str, Any] | None = None
     pending: list[tuple[Future[dict[str, Any]], dict[str, Any]]] = []
@@ -1535,6 +1538,8 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             "backtrack": backtrack_active,
             "recording": bool(active_match_recording and active_match_recording.get("owned")),
             "recording_directory": str(recording_directory) if recording_directory else "",
+            "backtrack_auto_start": aitum_backtrack_auto_start,
+            "backtrack_auto_start_source": aitum_backtrack_config_source,
             "match_state": "recording" if match_detector.in_match else "idle",
         }
         if error:
@@ -1624,6 +1629,17 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     )
                 except Exception as exc:
                     error = f"Não foi possível alterar o Backtrack do Aitum: {exc}"
+                    if (
+                        previous_mode == "backtrack"
+                        and requested_mode == "off"
+                        and aitum_backtrack_auto_start is True
+                    ):
+                        error += (
+                            " O Aitum está configurado para iniciar Backtrack durante transmissão/gravação "
+                            "e pode reativá-lo depois do comando de paragem. Desativa "
+                            "'Backtrack runs while streaming/recording' em Aitum Vertical → Settings → General → Backtrack, "
+                            "e confirma que o botão Always On do dock Aitum está desligado."
+                        )
                     # If Full Match was already stopped, remain safely OFF.
                     recording_mode = "off" if previous_mode == "full" else previous_mode
                     switch_error = error
@@ -1728,6 +1744,24 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             aitum_connected = False
             print(f"[AITUM] Não detetado nesta sessão: {exc}")
 
+        try:
+            aitum_backtrack_auto_start, aitum_backtrack_config_source = read_aitum_backtrack_auto_start(
+                os.environ.get("APPDATA", str(Path.home())),
+                int(config["aitum"]["canvas_width"]),
+                int(config["aitum"]["canvas_height"]),
+            )
+            if aitum_backtrack_auto_start is True:
+                print(
+                    "[AVISO AITUM] O arranque automático de Backtrack durante transmissão/gravação está ativo. "
+                    "O Aitum pode reativar o buffer depois de um comando STOP; desativa essa opção "
+                    "em Settings → General → Backtrack para o Observer controlar o ligar/desligar.",
+                    flush=True,
+                )
+        except Exception as exc:
+            aitum_backtrack_auto_start = None
+            aitum_backtrack_config_source = str(exc)
+            print(f"[AVISO AITUM] Não foi possível verificar o arranque automático de Backtrack: {exc}", flush=True)
+
         if auto_save:
             try:
                 backtrack_active = set_aitum_backtrack_state(obs, config, True)
@@ -1780,6 +1814,8 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             "pending_recording_mode": None,
             "recording_directory": str(recording_directory) if recording_directory else "",
             "recording_directory_source": recording_directory_source,
+            "backtrack_auto_start": aitum_backtrack_auto_start,
+            "backtrack_auto_start_source": aitum_backtrack_config_source,
             "match_state": "idle",
         })
         last_status_poll = time.monotonic()
@@ -2058,6 +2094,8 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                         "canvas_height": int(config["aitum"]["canvas_height"]),
                         "recording_mode": recording_mode,
                         "pending_recording_mode": pending_recording_mode,
+                        "backtrack_auto_start": aitum_backtrack_auto_start,
+                        "backtrack_auto_start_source": aitum_backtrack_config_source,
                         "recording_directory": str(recording_directory) if recording_directory else "",
                         "match_state": "recording" if match_detector.in_match else "idle",
                         "match_recording_owned": bool(active_match_recording and active_match_recording.get("owned")),

@@ -43,6 +43,60 @@ def _canvas_record_path(config_file: Path, width: int, height: int) -> str | Non
     return None
 
 
+def read_aitum_backtrack_auto_start(
+    appdata: str | Path,
+    width: int,
+    height: int,
+) -> tuple[bool | None, str]:
+    """Read whether this Aitum canvas auto-starts Backtrack with OBS outputs.
+
+    Aitum's persisted per-canvas key is "backtrack". When true, the plugin
+    calls CheckReplayBuffer(true) after a replay-buffer stop; if OBS is
+    streaming or recording, it starts the buffer again.
+    """
+    plugin_root = local_path(appdata) / "obs-studio" / "plugin_config"
+    candidates: list[Path] = []
+    if plugin_root.is_dir():
+        preferred = (
+            plugin_root / "vertical-canvas" / "config.json",
+            plugin_root / "aitum-vertical-canvas" / "config.json",
+            plugin_root / "VerticalCanvas" / "config.json",
+        )
+        candidates.extend(path for path in preferred if path.is_file())
+        try:
+            candidates.extend(
+                path for path in plugin_root.rglob("config.json")
+                if path not in candidates
+            )
+        except OSError:
+            pass
+
+    for config_file in candidates[:500]:
+        try:
+            data = json.loads(config_file.read_text(encoding="utf-8-sig"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            continue
+        canvases = data.get("canvas") if isinstance(data, dict) else None
+        if not isinstance(canvases, list):
+            continue
+        for canvas in canvases:
+            if not isinstance(canvas, dict):
+                continue
+            try:
+                canvas_width = int(canvas.get("width", 0) or 0)
+                canvas_height = int(canvas.get("height", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if canvas_width != int(width) or canvas_height != int(height):
+                continue
+            value = canvas.get("backtrack", False)
+            if isinstance(value, bool):
+                return value, str(config_file)
+            return None, str(config_file)
+
+    return None, "configuração Aitum da canvas não encontrada"
+
+
 def discover_aitum_recording_directory(
     appdata: str | Path,
     width: int,
