@@ -19,6 +19,7 @@ from observer import (
     auto_save_enabled,
     queue_clip_batch,
     clip_batch_is_ready,
+    finalize_candidate,
 )
 
 
@@ -30,6 +31,42 @@ def raw_response(payload, done_reason="stop"):
 
 
 class RealtimeObserverTests(unittest.TestCase):
+    def test_downed_candidate_finalization_logs_in_both_save_modes(self):
+        import tempfile
+        from concurrent.futures import ThreadPoolExecutor
+        from pathlib import Path
+
+        for auto_save in (False, True):
+            with self.subTest(auto_save=auto_save), tempfile.TemporaryDirectory() as folder:
+                candidate = {
+                    "event_id": "EVT-DOWNED-FINALIZE",
+                    "observed_at": "2026-12-09T11:05:47+00:00",
+                    "elapsed_seconds": 2.5,
+                    "ocr_text": "ENEMY DOWNED",
+                    "signals": ["enemy_downed"],
+                }
+                pending = []
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    finalize_candidate(
+                        candidate,
+                        executor,
+                        default_config(),
+                        pending,
+                        1,
+                        Path(folder),
+                        auto_save,
+                    )
+
+                records = [
+                    json.loads(line)
+                    for line in (Path(folder) / "events.jsonl").read_text(encoding="utf-8").splitlines()
+                ]
+                self.assertEqual(len(records), 1)
+                self.assertEqual(records[0]["decision"], "ignore")
+                self.assertEqual(records[0]["auto_save_enabled"], auto_save)
+                self.assertFalse(records[0]["clip_saved"])
+                self.assertEqual(pending, [])
+
     def test_new_events_reset_ten_second_quiet_window_and_share_one_batch(self):
         first = {
             "event_id": "EVT-ONE",
