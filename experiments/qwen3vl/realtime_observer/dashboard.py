@@ -605,8 +605,8 @@ class ObserverDashboard:
             )
             self.mode_caption.configure(
                 text=(
-                    "Jogo completo ativo: clica novamente para terminar a gravação atual "
-                    "e desligar este modo. Pasta: " + directory_text
+                    "Jogo completo ativo: clica novamente para desligar este modo e, "
+                    "se estiver a gravar, fechar a gravação atual. Pasta: " + directory_text
                 ),
                 fg=TEXT,
             )
