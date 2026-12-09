@@ -20,6 +20,8 @@ from observer import (
     queue_clip_batch,
     clip_batch_is_ready,
     finalize_candidate,
+    capture_ocr,
+    log_ocr_debug_sample,
 )
 
 
@@ -295,7 +297,10 @@ class RealtimeObserverTests(unittest.TestCase):
         self.assertEqual(config["analysis"]["num_predict"], 128)
         self.assertEqual(config["analysis"]["qwen_max_images"], 1)
         self.assertEqual(config["analysis"]["max_pending_qwen"], 1)
-        self.assertEqual(config["capture"]["interval_seconds"], 1.0)
+        self.assertEqual(config["capture"]["interval_seconds"], 0.5)
+        self.assertEqual(config["capture"]["image_width"], 1600)
+        self.assertEqual(config["capture"]["image_height"], 900)
+        self.assertEqual(config["capture"]["image_quality"], 90)
         self.assertEqual(config["aitum"]["canvas_width"], 1080)
         self.assertEqual(config["aitum"]["canvas_height"], 1920)
 
@@ -319,6 +324,80 @@ class RealtimeObserverTests(unittest.TestCase):
         self.assertNotIn("path", request)
         self.assertEqual(request["regions"][0]["name"], "full_frame")
         self.assertTrue(request["details"])
+
+    def test_capture_ocr_uses_configured_resolution_and_jpeg_quality(self):
+        from io import BytesIO
+        from PIL import Image
+
+        buffer = BytesIO()
+        Image.new("RGB", (1600, 900), "black").save(buffer, format="JPEG")
+        jpeg = buffer.getvalue()
+
+        class FakeObs:
+            def get_source_screenshot(self, source_name, width, height, quality):
+                self.args = (source_name, width, height, quality)
+                return jpeg
+
+        class FakeWorker:
+            def request(self, payload):
+                self.payload = payload
+                return {
+                    "width": 1600,
+                    "height": 900,
+                    "regions": [{"name": "full_frame", "text": "4TH KILL", "words": []}],
+                }
+
+        obs = FakeObs()
+        worker = FakeWorker()
+        image_data, text, dimensions, result = capture_ocr(
+            obs,
+            worker,
+            "MIRABOX",
+            {
+                "image_width": 1600,
+                "image_height": 900,
+                "image_quality": 90,
+            },
+        )
+
+        self.assertEqual(obs.args, ("MIRABOX", 1600, 900, 90))
+        self.assertEqual(text, "4TH KILL")
+        self.assertEqual(dimensions, (1600, 900))
+        self.assertTrue(worker.payload["details"])
+        self.assertEqual(image_data, jpeg)
+
+    def test_ocr_debug_logs_only_changed_nonempty_text(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            previous = log_ocr_debug_sample(
+                root, "", "2026-12-09T12:00:00+00:00", "4TH KILL",
+                ["ordinal_kill"], (1600, 900), [],
+            )
+            previous = log_ocr_debug_sample(
+                root, previous, "2026-12-09T12:00:00.5+00:00", "4TH KILL",
+                ["ordinal_kill"], (1600, 900), [],
+            )
+            log_ocr_debug_sample(
+                root, previous, "2026-12-09T12:00:01+00:00", "",
+                [], (1600, 900), [],
+            )
+            log_ocr_debug_sample(
+                root, "", "2026-12-09T12:00:02+00:00", "4TH KILL",
+                ["ordinal_kill"], (1600, 900), [],
+            )
+
+            records = [
+                json.loads(line)
+                for line in (root / "ocr-debug.jsonl").read_text(encoding="utf-8").splitlines()
+            ]
+
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0]["ocr_text"], "4TH KILL")
+        self.assertEqual(records[0]["image_width"], 1600)
+        self.assertEqual(records[0]["image_height"], 900)
 
     def test_ocr_request_rejects_empty_image(self):
         with self.assertRaises(ValueError):
