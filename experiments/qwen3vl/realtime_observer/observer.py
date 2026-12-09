@@ -1385,6 +1385,13 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
         nonlocal active_match_recording
         if recording_mode != "full":
             return
+        if not auto_save:
+            emit_dashboard("DASHBOARD_MATCH", {
+                "status": "error",
+                "event": "mode_disabled",
+                "error": "Jogo completo está desativado em modo de observação sem gravação (-ObserveOnly).",
+            })
+            return
         if active_match_recording and active_match_recording.get("owned") is True:
             print("[JOGO COMPLETO] Já existe uma gravação desta sessão em curso.", flush=True)
             return
@@ -1548,6 +1555,13 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     begin_detected_match(match_detector.last_signal or "JOGO JÁ EM CURSO", "folder_selected")
 
         requested_mode = control.get("mode")
+        if requested_mode == "full" and not auto_save:
+            emit_dashboard("DASHBOARD_MATCH", {
+                "status": "error",
+                "event": "mode_disabled",
+                "error": "O modo Jogo completo exige guarda automática. Reinicia o Observer sem -ObserveOnly.",
+            })
+            requested_mode = recording_mode
         if requested_mode in {"backtrack", "full"}:
             if requested_mode == recording_mode:
                 # A fresh dashboard choice of the current mode cancels a queued switch.
