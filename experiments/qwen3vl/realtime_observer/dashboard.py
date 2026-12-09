@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import queue
 import subprocess
@@ -333,27 +334,11 @@ class ObserverDashboard:
 
         orb = tk.Canvas(center, height=245, bg=PANEL, highlightthickness=0, bd=0)
         orb.pack(fill="x", pady=(4, 0))
-        orb.update_idletasks()
-        orb_width = max(300, orb.winfo_width())
-        cx, cy = orb_width // 2, 119
-        for radius, color, width in (
-            (94, "#4D1722", 2), (84, RED, 3), (72, "#8E1B2B", 1),
-            (58, "#44202A", 2), (43, "#263244", 1),
-        ):
-            orb.create_oval(cx-radius, cy-radius, cx+radius, cy+radius, outline=color, width=width)
-        for angle in range(0, 360, 15):
-            import math
-            radians = math.radians(angle)
-            x1, y1 = cx + 99 * math.cos(radians), cy + 99 * math.sin(radians)
-            x2, y2 = cx + (108 if angle % 45 == 0 else 103) * math.cos(radians), cy + (108 if angle % 45 == 0 else 103) * math.sin(radians)
-            orb.create_line(x1, y1, x2, y2, fill=RED if angle % 45 == 0 else "#79303D", width=2 if angle % 45 == 0 else 1)
-        orb.create_text(cx, cy-12, text="☠", fill=TEXT, font=("Segoe UI Symbol", 39, "bold"))
-        orb.create_text(cx, cy+42, text="OBSERVER", fill=TEXT, font=("Segoe UI", 17, "bold"))
         self.center_status = tk.Label(
             orb, text="À AGUARDAR", bg=PANEL, fg=AMBER,
             font=("Segoe UI", 12, "bold"),
         )
-        orb.create_window(cx, cy+70, window=self.center_status)
+        orb.bind("<Configure>", self._draw_observer_orb)
 
         # Recording selection is visible here. Backtrack is active in this version;
         # full-match recording is shown transparently as the next integration.
@@ -466,6 +451,32 @@ class ObserverDashboard:
         self._label(footer, "OBSERVER LOCAL  •  PROCESSAMENTO OFFLINE", 7, MUTED, "bold", bg=BG).pack(side="left", padx=(6, 18))
         self.log_label = self._label(footer, "À espera de ligação ao OBS.", 8, MUTED, bg=BG)
         self.log_label.pack(side="left", fill="x", expand=True)
+
+    def _draw_observer_orb(self, event) -> None:
+        canvas = event.widget
+        canvas.delete("all")
+        cx, cy = max(150, event.width / 2), 119
+        for radius, color, width in (
+            (94, "#4D1722", 2), (84, RED, 3), (72, "#8E1B2B", 1),
+            (58, "#44202A", 2), (43, "#263244", 1),
+        ):
+            canvas.create_oval(
+                cx-radius, cy-radius, cx+radius, cy+radius,
+                outline=color, width=width,
+            )
+        for angle in range(0, 360, 15):
+            radians = math.radians(angle)
+            outer = 108 if angle % 45 == 0 else 103
+            x1, y1 = cx + 99 * math.cos(radians), cy + 99 * math.sin(radians)
+            x2, y2 = cx + outer * math.cos(radians), cy + outer * math.sin(radians)
+            canvas.create_line(
+                x1, y1, x2, y2,
+                fill=RED if angle % 45 == 0 else "#79303D",
+                width=2 if angle % 45 == 0 else 1,
+            )
+        canvas.create_text(cx, cy-12, text="☠", fill=TEXT, font=("Segoe UI Symbol", 39, "bold"))
+        canvas.create_text(cx, cy+42, text="OBSERVER", fill=TEXT, font=("Segoe UI", 17, "bold"))
+        canvas.create_window(cx, cy+70, window=self.center_status)
 
     def _select_recording_mode(self, mode: str) -> None:
         if mode == "full":
@@ -997,7 +1008,7 @@ class ObserverDashboard:
         timestamp = datetime.now().strftime("%H:%M:%S")
         self._label(top, timestamp, 8, MUTED, bg=card_bg).pack(side="right")
         summary = str(payload.get("summary") or payload.get("decision") or "Evento detetado.")
-        self._label(card, summary, 10, TEXT, bg=card_bg, wraplength=950, justify="left").pack(anchor="w", pady=(7, 4))
+        self._label(card, summary, 9, TEXT, bg=card_bg, wraplength=270, justify="left").pack(anchor="w", pady=(7, 4))
         meta = f"{payload.get('source', 'HUD')}  •  {payload.get('event_id', '')}"
         self._label(card, meta, 8, MUTED, bg=card_bg).pack(anchor="w")
         children = self.feed_inner.winfo_children()
