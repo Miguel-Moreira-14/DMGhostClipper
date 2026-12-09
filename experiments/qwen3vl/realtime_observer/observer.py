@@ -1108,9 +1108,9 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             raise RuntimeError(f"Fonte OBS não encontrada: {source_name}. Executa configure.ps1.")
         test_frame = obs.get_source_screenshot(
             source_name,
-            min(int(config["capture"]["image_width"]), 1280),
-            min(int(config["capture"]["image_height"]), 720),
-            min(int(config["capture"]["image_quality"]), 78),
+            int(config["capture"]["image_width"]),
+            int(config["capture"]["image_height"]),
+            int(config["capture"]["image_quality"]),
         )
         dims = image_dimensions(test_frame)
         print(
@@ -1214,7 +1214,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 ocr_text,
                 signals,
                 image_size,
-                extract_ocr_words(ocr_result),
+                ocr_word_boxes,
             )
             now = time.monotonic()
 
