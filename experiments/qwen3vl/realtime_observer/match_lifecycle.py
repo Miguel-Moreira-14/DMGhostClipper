@@ -36,6 +36,35 @@ MENU_MAP_PATTERNS = (
     re.compile(r"\bSQUAD\s+PING\b", re.IGNORECASE),
 )
 
+MATCHMAKING_PATTERNS = (
+    re.compile(r"\bSEARCHING\s+FOR\s+PLAYERS\b", re.IGNORECASE),
+    re.compile(r"\bSEARCHING\s+FOR\s+A\s+MATCH\b", re.IGNORECASE),
+)
+
+WARZONE_HOME_PATTERNS = {
+    "warzone": re.compile(r"\bWARZONE\b", re.IGNORECASE),
+    "find_match": re.compile(r"\bFIND\s+A\s+MATCH\b", re.IGNORECASE),
+    "camos": re.compile(r"\bCAMOS?\b", re.IGNORECASE),
+    "party": re.compile(r"\bPARTY\b", re.IGNORECASE),
+    "online": re.compile(r"\bONLINE\b", re.IGNORECASE),
+    "view_all_friends": re.compile(r"\bVIEW\s+ALL\s+FRIENDS\b", re.IGNORECASE),
+    "squad_fill": re.compile(r"\bSQUAD\s+FILL\b", re.IGNORECASE),
+    "player_list": re.compile(r"\bPLAYER\s+LIST\b", re.IGNORECASE),
+    "air_summary": re.compile(r"\bOPEN\s+AIR\s+SUMMARY\b", re.IGNORECASE),
+}
+
+PRE_MATCH_PATTERNS = {
+    "select_class": re.compile(r"\bSELECT\s+CLASS\b", re.IGNORECASE),
+    "custom_class": re.compile(r"\bCUSTOM\s+CLASS\b", re.IGNORECASE),
+    "casual_resurgence": re.compile(r"\bCASUAL\s+RESURGENCE\b", re.IGNORECASE),
+    "rebirth_island": re.compile(r"\bREBIRTH\s+ISLAND\b", re.IGNORECASE),
+}
+
+PING_PATTERN = re.compile(r"\bPING\s*[:=]?\s*\d+\s*MS\b", re.IGNORECASE)
+PACKET_LOSS_PATTERN = re.compile(
+    r"\bPACKET\s+LOSS\s*[:=]?\s*\d+(?:[.,]\d+)?\s*%?\b", re.IGNORECASE
+)
+
 
 def is_map_or_scoreboard(text: str) -> bool:
     matches = {
@@ -49,40 +78,45 @@ def is_map_or_scoreboard(text: str) -> bool:
     return len(matches) >= 3
 
 
-END_PATTERNS = (
-    re.compile(r"\bWARZONE\s+VICTORY\b", re.IGNORECASE),
-    re.compile(r"\bMATCH\s+(?:SUMMARY|COMPLETE|COMPLETED|ENDED|RESULTS)\b", re.IGNORECASE),
-    re.compile(r"\b(?:YOUR|FINAL)\s+PLACEMENT\b", re.IGNORECASE),
-    re.compile(r"\bYOUR\s+SQUAD\s+(?:WAS\s+)?ELIMINATED\b", re.IGNORECASE),
-    re.compile(r"\bGAME\s+OVER\b", re.IGNORECASE),
-)
+def is_matchmaking_screen(text: str) -> bool:
+    return any(pattern.search(text or "") for pattern in MATCHMAKING_PATTERNS)
 
-WARZONE_HOME_PATTERNS = {
-    "warzone": re.compile(r"\bWARZONE\b", re.IGNORECASE),
-    "daily_challenges": re.compile(r"\bDAILY\s+CHALLENGES\b", re.IGNORECASE),
-    "all_challenges": re.compile(r"\bALL\s+CHALLENGES\b", re.IGNORECASE),
-    "view_all_friends": re.compile(r"\bVIEW\s+ALL\s+FRIENDS\b", re.IGNORECASE),
-    "online": re.compile(r"\b\d{1,3}\s+ONLINE\b", re.IGNORECASE),
-    "party": re.compile(r"\bPARTY\b", re.IGNORECASE),
-}
+
+def is_pre_match_class_screen(text: str) -> bool:
+    """The Select Class screen is pre-lobby, not gameplay."""
+    found = {
+        name for name, pattern in PRE_MATCH_PATTERNS.items()
+        if pattern.search(text or "")
+    }
+    if "select_class" in found:
+        return True
+    return "custom_class" in found and bool(
+        found.intersection({"casual_resurgence", "rebirth_island"})
+    )
 
 
 def is_warzone_home_menu(text: str) -> bool:
-    """Identify the Warzone home menu from its challenge and social panels."""
+    """Match the user's idle Warzone home screen, not the matchmaking lobby."""
     if not isinstance(text, str) or not text.strip():
+        return False
+    if is_matchmaking_screen(text):
         return False
     matches = {
         name for name, pattern in WARZONE_HOME_PATTERNS.items()
         if pattern.search(text)
     }
-    has_challenge_panel = (
-        "daily_challenges" in matches and "all_challenges" in matches
+    home_controls = matches.intersection({"squad_fill", "player_list", "air_summary"})
+    has_home_identity = "warzone" in matches and (
+        "find_match" in matches or ("camos" in matches and bool(home_controls))
+    )
+    has_navigation = bool(
+        matches.intersection({"camos", "squad_fill", "player_list", "air_summary"})
     )
     has_social_panel = (
-        "view_all_friends" in matches
-        or ("party" in matches and "online" in matches)
+        "party" in matches
+        and bool(matches.intersection({"online", "view_all_friends"}))
     )
-    return "warzone" in matches and has_challenge_panel and has_social_panel
+    return has_home_identity and has_navigation and has_social_panel
 
 
 @dataclass(frozen=True)
@@ -93,18 +127,22 @@ class MatchTransition:
 
 
 def match_signal(text: str) -> tuple[str | None, str | None]:
-    """Classify a single OCR sample; conservative patterns avoid generic menu terms."""
+    """Classify a sample using the six supplied Warzone lifecycle references."""
     if not isinstance(text, str) or not text.strip():
         return None, None
     normalized = re.sub(r"\s+", " ", text).strip()
-    for pattern in END_PATTERNS:
-        match = pattern.search(normalized)
-        if match:
-            return "end", match.group(0).upper()
+
+    # The idle home menu is the definitive end-of-match signal. It is intentionally
+    # checked before all other states and is distinct from the searching lobby.
     if is_warzone_home_menu(normalized):
         return "end", "WARZONE MAIN MENU"
+
+    # These screens must not start/stop a match recording.
+    if is_matchmaking_screen(normalized) or is_pre_match_class_screen(normalized):
+        return None, None
     if is_map_or_scoreboard(normalized):
         return None, None
+
     for pattern in START_PATTERNS:
         match = pattern.search(normalized)
         if match:
@@ -113,11 +151,18 @@ def match_signal(text: str) -> tuple[str | None, str | None]:
         match = pattern.search(normalized)
         if match:
             return "active", match.group(0).upper()
+
+    # The supplied helicopter/deployment screenshot has the live network HUD
+    # (PING + PACKET LOSS), while the preceding Select Class screen is excluded
+    # above. This catches the first in-world deployment view even without OCR text
+    # such as "DEPLOYING".
+    if PING_PATTERN.search(normalized) and PACKET_LOSS_PATTERN.search(normalized):
+        return "active", "WARZONE DEPLOYMENT HUD"
     return None, None
 
 
 class MatchLifecycleDetector:
-    """Require repeated OCR evidence before changing the current match state."""
+    """Require repeated evidence to start; the unique home menu ends immediately."""
 
     def __init__(self, window_size: int = 5, start_confirmations: int = 3,
                  end_confirmations: int = 3) -> None:
@@ -129,6 +174,8 @@ class MatchLifecycleDetector:
             raise ValueError("end_confirmations fora da janela.")
         self.window_size = int(window_size)
         self.start_confirmations = int(start_confirmations)
+        # Retained for constructor/config compatibility. Main-menu termination
+        # is deliberately immediate and does not use this threshold.
         self.end_confirmations = int(end_confirmations)
         self._start_samples: deque[str] = deque(maxlen=self.window_size)
         self._end_samples: deque[str] = deque(maxlen=self.window_size)
@@ -137,6 +184,14 @@ class MatchLifecycleDetector:
 
     def observe(self, text: str) -> MatchTransition | None:
         kind, signal = match_signal(text)
+
+        if self.in_match and kind == "end":
+            self.in_match = False
+            self.last_signal = signal or "WARZONE MAIN MENU"
+            self._start_samples.clear()
+            self._end_samples.clear()
+            return MatchTransition("ended", self.last_signal, 1)
+
         if not self.in_match:
             if kind in {"start", "active"}:
                 self._start_samples.append(signal or kind)
@@ -149,19 +204,6 @@ class MatchLifecycleDetector:
                 self.last_signal = hits[-1]
                 self._start_samples.clear()
                 return MatchTransition("started", self.last_signal, len(hits))
-            return None
-
-        if kind == "end":
-            self._end_samples.append(signal or kind)
-        else:
-            self._end_samples.append("")
-        hits = [item for item in self._end_samples if item]
-        if len(hits) >= self.end_confirmations:
-            self.in_match = False
-            self.last_signal = hits[-1]
-            self._end_samples.clear()
-            self._start_samples.clear()
-            return MatchTransition("ended", self.last_signal, len(hits))
         return None
 
     def force_start(self, signal: str = "MANUAL") -> MatchTransition:
