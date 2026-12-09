@@ -1602,6 +1602,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
         if requested_mode in {"off", "backtrack", "full"} and requested_mode != recording_mode:
             previous_mode = recording_mode
             may_switch = True
+            switch_error: str | None = None
 
             # Leaving Full Match must close only a recording owned by this Observer.
             if previous_mode == "full" and requested_mode != "full":
@@ -1619,12 +1620,15 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 except Exception as exc:
                     error = f"Não foi possível alterar o Backtrack do Aitum: {exc}"
                     # If Full Match was already stopped, remain safely OFF.
-                    recording_mode = "off" if previous_mode == "full" and requested_mode == "backtrack" else previous_mode
-                    emit_mode_status(error)
+                    recording_mode = "off" if previous_mode == "full" else previous_mode
+                    switch_error = error
                     may_switch = False
 
             if not may_switch:
-                emit_mode_status("A alteração de modo foi cancelada; a captura anterior continua selecionada.")
+                emit_mode_status(
+                    switch_error
+                    or "A alteração de modo foi cancelada; a captura anterior continua selecionada."
+                )
             else:
                 recording_mode = requested_mode
                 pending_recording_mode = None
