@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from obs_ws import (
     ObsWebSocketError,
@@ -58,6 +59,28 @@ class ObsWebSocketTests(unittest.TestCase):
     def test_aitum_vendor_missing_response_data_is_rejected(self):
         with self.assertRaises(ObsWebSocketError):
             parse_aitum_vendor_response({}, "status")
+
+    def test_start_aitum_recording_calls_canvas_vendor_command(self):
+        client = object.__new__(__import__("obs_ws").ObsWebSocket)
+        with patch.object(client, "call_aitum_request", return_value={"success": True}) as call:
+            result = client.start_aitum_recording(1080, 1920)
+        self.assertTrue(result["success"])
+        call.assert_called_once_with("start_recording", {"width": 1080, "height": 1920})
+
+    def test_stop_aitum_recording_calls_canvas_vendor_command(self):
+        client = object.__new__(__import__("obs_ws").ObsWebSocket)
+        with patch.object(client, "call_aitum_request", return_value={"success": True}) as call:
+            result = client.stop_aitum_recording(1080, 1920)
+        self.assertTrue(result["success"])
+        call.assert_called_once_with("stop_recording", {"width": 1080, "height": 1920})
+
+    def test_get_record_directory_requires_path_from_obs(self):
+        client = object.__new__(__import__("obs_ws").ObsWebSocket)
+        with patch.object(client, "request", return_value={"recordDirectory": "D:/Recordings"}):
+            self.assertEqual(client.get_record_directory(), "D:/Recordings")
+        with patch.object(client, "request", return_value={}):
+            with self.assertRaises(ObsWebSocketError):
+                client.get_record_directory()
 
     def test_authentication_is_deterministic_and_base64(self):
         token = build_authentication("secret", "salt", "challenge")
