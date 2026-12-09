@@ -4,6 +4,8 @@ import unittest
 from observer import (
     build_ocr_request,
     detect_hud_signals,
+    extract_ocr_words,
+    is_menu_or_map_screen,
     hud_trigger_result,
     normalize_hud_text,
     parse_qwen_response,
@@ -139,6 +141,7 @@ class RealtimeObserverTests(unittest.TestCase):
         self.assertEqual(record["clip_save_backend"], "aitum_vertical_backtrack")
         self.assertEqual(record["aitum_canvas_width"], 1080)
         self.assertEqual(record["aitum_canvas_height"], 1920)
+        self.assertTrue(record["requested_at"])
 
     def test_aitum_clip_request_refuses_inactive_backtrack(self):
         import tempfile
@@ -163,16 +166,27 @@ class RealtimeObserverTests(unittest.TestCase):
                 )
             self.assertEqual(fake.dimensions, (1080, 1920))
 
-    def test_enemy_downed_hud_signal_directly_recommends_clip(self):
+    def test_enemy_downed_hud_signal_does_not_directly_recommend_clip(self):
         result = hud_trigger_result({
             "signals": ["enemy_downed"],
             "ocr_text": "50 XP\\nENEMY DOWNED",
         })
-        self.assertIsNotNone(result)
-        self.assertEqual(result["decision"], "save_clip")
-        self.assertEqual(result["category"], "enemy_downed")
-        self.assertIn("ENEMY DOWNED", result["visible_evidence"][0])
-        self.assertIn("não uma eliminação confirmada", result["event_summary"])
+        self.assertIsNone(result)
+
+    def test_scoreboard_map_ocr_suppresses_false_elimination_signal(self):
+        text = (
+            "MATCH STATUS SCOREBOARD GULAG TIMER CIRCLE TIMER "
+            "LEGEND Squad Squad Ping Eliminated"
+        )
+        self.assertTrue(is_menu_or_map_screen(text))
+        self.assertEqual(detect_hud_signals(text), [])
+        self.assertIsNone(hud_trigger_result({
+            "signals": ["elimination"], "ocr_text": text,
+        }))
+
+    def test_eliminated_alone_is_not_treated_as_an_elimination_toast(self):
+        self.assertNotIn("elimination", detect_hud_signals("SQUAD Eliminated"))
+        self.assertIn("elimination", detect_hud_signals("ELIMINATION"))
 
     def test_explicit_multikill_hud_signal_directly_recommends_clip(self):
         result = hud_trigger_result({
@@ -245,10 +259,23 @@ class RealtimeObserverTests(unittest.TestCase):
         self.assertEqual(base64.b64decode(request["image_base64"]), image)
         self.assertNotIn("path", request)
         self.assertEqual(request["regions"][0]["name"], "full_frame")
+        self.assertTrue(request["details"])
 
     def test_ocr_request_rejects_empty_image(self):
         with self.assertRaises(ValueError):
             build_ocr_request(b"")
+
+    def test_ocr_word_boxes_keep_pixel_and_normalized_coordinates(self):
+        result = extract_ocr_words({
+            "width": 1280, "height": 720,
+            "regions": [{"name": "full_frame", "words": [
+                {"text": "ELIMINATION", "x": 640, "y": 180, "w": 120, "h": 24}
+            ]}],
+        })
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["text"], "ELIMINATION")
+        self.assertEqual(result[0]["x_norm"], 0.5)
+        self.assertEqual(result[0]["y_norm"], 0.25)
 
     def test_enemy_killed_is_detected(self):
         self.assertIn("enemy_killed", detect_hud_signals("50 XP | ENEMY KILLED"))
