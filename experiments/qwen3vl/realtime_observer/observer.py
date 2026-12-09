@@ -1517,8 +1517,22 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 })
 
         requested_mode = control.get("mode")
-        if requested_mode in {"backtrack", "full"} and requested_mode != recording_mode:
-            if active_match_recording and active_match_recording.get("owned") is True and requested_mode != "full":
+        if requested_mode in {"backtrack", "full"}:
+            if requested_mode == recording_mode:
+                # A fresh dashboard choice of the current mode cancels a queued switch.
+                if pending_recording_mode is not None:
+                    pending_recording_mode = None
+                    emit_dashboard("DASHBOARD_STATUS", {
+                        "observer": True,
+                        "recording_mode": recording_mode,
+                        "pending_recording_mode": None,
+                        "match_state": "recording" if match_detector.in_match else "idle",
+                        "recording_directory": str(recording_directory) if recording_directory else "",
+                        "aitum_connected": aitum_connected,
+                        "backtrack": backtrack_active,
+                        "recording": bool(active_match_recording),
+                    })
+            elif active_match_recording and active_match_recording.get("owned") is True and requested_mode != "full":
                 pending_recording_mode = requested_mode
                 emit_dashboard("DASHBOARD_STATUS", {
                     "observer": True,
