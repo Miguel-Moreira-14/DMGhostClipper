@@ -230,7 +230,8 @@ class AutoHighlightsTests(unittest.TestCase):
     def test_anchor_sampling_selects_four_frames_around_event(self):
         frames = [Frame(f"F{i:04d}", float(i), Path(f"f{i}.jpg")) for i in range(11)]
         selected = select_anchor_frames(frames, 5.0, count=4)
-        self.assertEqual([frame.seconds for frame in selected], [2.0, 4.0, 6.0, 8.0])
+        self.assertEqual([frame.seconds for frame in selected], [3.0, 4.0, 5.0, 6.0])
+        self.assertIn(5.0, [frame.seconds for frame in selected])
 
     def test_compact_qwen_retry_schema_reduces_output_size(self):
         schema = compact_retry_schema()
