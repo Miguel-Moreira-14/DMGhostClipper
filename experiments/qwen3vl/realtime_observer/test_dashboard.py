@@ -8,6 +8,7 @@ from dashboard import (
     format_source_options,
     parse_dashboard_line,
     save_selected_source,
+    save_recording_directory,
 )
 
 
@@ -39,6 +40,38 @@ class DashboardProtocolTests(unittest.TestCase):
         self.assertEqual(saved["obs"]["source_name"], "PS5 Capture")
         self.assertEqual(saved["obs"]["url"], original["obs"]["url"])
         self.assertEqual(saved["aitum"], original["aitum"])
+
+    def test_save_recording_directory_preserves_other_config_values(self):
+        original = {
+            "schema_version": 1,
+            "obs": {"url": "ws://127.0.0.1:4455", "source_name": "MIRABOX"},
+            "recording": {"analysis_interval_seconds": 1.0, "directory": ""},
+            "aitum": {"canvas_width": 1080, "canvas_height": 1920},
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config_path = root / "config.json"
+            recordings = root / "AitumRecordings"
+            recordings.mkdir()
+            config_path.write_text(json.dumps(original), encoding="utf-8")
+            save_recording_directory(config_path, recordings)
+            saved = json.loads(config_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["recording"]["directory"], str(recordings.resolve()))
+        self.assertEqual(saved["recording"]["analysis_interval_seconds"], 1.0)
+        self.assertEqual(saved["obs"], original["obs"])
+        self.assertEqual(saved["aitum"], original["aitum"])
+
+    def test_dashboard_parses_full_match_and_analysis_events(self):
+        marker, payload = parse_dashboard_line(
+            '[DASHBOARD_MATCH] {"status":"recording","event":"started"}'
+        )
+        self.assertEqual(marker, "DASHBOARD_MATCH")
+        self.assertEqual(payload["status"], "recording")
+        marker, payload = parse_dashboard_line(
+            '[DASHBOARD_MATCH_ANALYSIS] {"status":"completed","clips":3}'
+        )
+        self.assertEqual(marker, "DASHBOARD_MATCH_ANALYSIS")
+        self.assertEqual(payload["clips"], 3)
 
     def test_ready_message_parses_json_payload(self):
         marker, payload = parse_dashboard_line(
