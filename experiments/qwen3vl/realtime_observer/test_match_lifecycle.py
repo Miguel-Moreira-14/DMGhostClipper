@@ -38,8 +38,12 @@ class MatchLifecycleTests(unittest.TestCase):
         detector.observe("BUY STATION")
         self.assertTrue(detector.in_match)
 
-    def test_enemy_squad_eliminated_is_not_a_match_end(self):
-        self.assertEqual(match_signal("SQUAD ELIMINATED"), ("active", "SQUAD ELIMINATED"))
+    def test_enemy_squad_eliminated_is_not_a_match_start_or_end(self):
+        self.assertEqual(match_signal("SQUAD ELIMINATED"), (None, None))
+        detector = MatchLifecycleDetector()
+        for _ in range(5):
+            self.assertIsNone(detector.observe("SQUAD ELIMINATED"))
+        self.assertFalse(detector.in_match)
 
     def test_own_squad_eliminated_is_a_match_end(self):
         self.assertEqual(
