@@ -40,7 +40,8 @@ Este módulo é autónomo e não importa a aplicação de produção, não abre 
 - Ollama local a correr em 127.0.0.1:11434.
 - Modelo de visão qwen3-vl:4b-instruct já instalado no Ollama.
 - O idioma de reconhecimento English (United States) instalado nas funcionalidades de idioma do Windows.
-- Para gravação automática: Backtrack ativo no Aitum Vertical e resolução da canvas igual à definida em `aitum.canvas_width` / `aitum.canvas_height`.
+- Para o modo Backtrack: buffer Backtrack ativo no Aitum Vertical.
+- Para o modo Jogo completo: gravação do Aitum Vertical disponível e uma pasta de gravação configurada; a deteção automática usa o HUD lido na fonte OBS escolhida.
 
 Não são instalados modelos nem drivers. O instalador só cria um ambiente Python isolado dentro desta pasta e instala três dependências.
 
@@ -73,7 +74,7 @@ O instalador cria `experiments/qwen3vl/realtime_observer/.venv`, instala as depe
 2. Em Tools / Ferramentas → WebSocket Server Settings, ativar o servidor WebSocket.
 3. Manter a porta local 4455 (por defeito) e definir uma palavra-passe.
 4. Na lista de fontes OBS, confirmar que existe uma fonte direta de captura do Warzone (normalmente Game Capture). Evitar escolher a cena inteira com webcam, alertas ou overlays.
-5. No Aitum Vertical → Settings → General, confirma a resolução da canvas (por defeito 1080×1920). No Aitum Vertical → Settings → Backtrack, ativa o Backtrack, define a duração em 60 segundos e confirma a Backtrack Recording Path. O observador não altera nem inicia/paralisa o buffer do Aitum.
+5. No Aitum Vertical → Settings → General, confirma a resolução da canvas (por defeito 1080×1920). Para Backtrack, ativa o buffer, define a duração em 60 segundos e confirma a Backtrack Recording Path. Para Jogo completo, confirma também a pasta de gravação da canvas vertical e que o Aitum consegue iniciar/parar a gravação dessa canvas. O Observer não altera a composição da cena nem a duração do Backtrack.
 
 ## Selecionar a fonte OBS no Observer
 
@@ -111,7 +112,7 @@ Depois de instalar e configurar o Observer uma vez, abre o ficheiro `INICIAR_DMG
 4. O painel mostra o estado do Observer, Backtrack, gravação vertical Aitum, número de pedidos de clips aceites, contagem decrescente de 10 segundos e cartões coloridos para eventos detetados.
 5. O botão **PARAR OBSERVER** termina a sessão de forma controlada e envia o lote pendente uma única vez.
 
-A luz **Gravação** representa o estado de gravação da canvas vertical do Aitum. A luz **Backtrack** representa o buffer de Backtrack. O contador **Clips** conta pedidos aceites pela API do Aitum; a API não confirma o fim da escrita do MP4 nem devolve o caminho final.
+A luz **Gravação** representa o estado de gravação da canvas vertical do Aitum. A luz **Backtrack** representa o buffer de Backtrack. O contador **Clips** inclui pedidos Backtrack aceites e clips individuais gerados após análise de partidas completas.
 
 A duração do Backtrack continua a ser configurada diretamente nas definições do Aitum. Mantém 60 segundos, como definido para esta instalação. O Observer não altera essa definição. Nota técnica: a API de estado do Aitum devolve se o Backtrack está ativo, mas não devolve a duração configurada; por isso, o painel indica a duração esperada de 60 segundos, que deve ser confirmada manualmente nas definições do Aitum.
 
@@ -127,9 +128,27 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\r
 
 Este é o modo normal: **a gravação automática fica ativa por defeito e não é pedida uma segunda confirmação GUARDAR**. Só é pedida a palavra-passe WebSocket. Quando é aprovado um evento, começa uma janela de 10 segundos sem novos eventos; cada novo evento aprovado reinicia a contagem. Quando passam 10 segundos sem novos eventos, é enviado um único pedido ao Aitum para o conjunto de eventos acumulados.
 
-O Backtrack do Aitum tem de estar ativo antes de iniciar. O observador verifica o estado através do vendor API e recusa guardar se o buffer não estiver ativo. Não inicia nem para o Backtrack automaticamente.
+No modo Backtrack, o buffer do Aitum tem de estar ativo; o Observer verifica-o e recusa pedidos se estiver inativo. O modo Jogo completo não depende do buffer Backtrack: usa os comandos de gravação da canvas vertical do Aitum.
 
 Os clips são guardados na pasta configurada em Aitum Vertical → Settings → Backtrack → Backtrack Recording Path, usando a duração definida em Backtrack Recording Length. A API confirma que o pedido foi aceite, mas não devolve o caminho final do ficheiro.
+
+## Modo Jogo completo — gravação e análise pós-partida
+
+No dashboard, seleciona **JOGO COMPLETO** em **MODO DE GRAVAÇÃO**. Este modo grava a canvas vertical completa do Aitum (1080×1920), tal como está composta no OBS: jogo/capturadora, webcam, overlays e restantes elementos visíveis.
+
+1. O Observer procura sinais de início de partida no HUD (por exemplo, WARMING UP, DEPLOYING e sinais de jogo ativo). Exige várias amostras OCR consecutivas antes de iniciar.
+2. Quando confirma o início, envia `start_recording` ao Aitum Vertical e verifica que o estado da canvas passou a `recording`.
+3. O fim é confirmado por vários sinais de resultados/fim de partida ou pelo regresso ao lobby. A mensagem genérica `SQUAD ELIMINATED` não termina a gravação, porque também pode ser uma equipa adversária eliminada.
+4. Depois de confirmar o fim, o Observer envia `stop_recording`, espera que o ficheiro estabilize e encaminha a gravação para o analisador local.
+5. O analisador percorre o vídeo completo com Windows OCR e envia amostras espaçadas ao Qwen local. Os momentos aprovados são exportados como **MP4 individuais verticais 1080×1920**, com som quando o original o contém. Os ficheiros originais ficam só de leitura.
+
+A pasta de gravação é descoberta nas definições locais do Aitum e, quando necessário, na pasta de gravação do perfil OBS. Se não for identificada automaticamente, escolhe no dashboard a pasta exata configurada para a gravação da canvas Aitum. Essa escolha fica guardada em `%APPDATA%\\DMGhostClipperObserver\\config.json`; não altera automaticamente a pasta nas definições do plugin Aitum.
+
+**Proteção contra gravações manuais:** se o Aitum já estiver a gravar quando o Observer deteta o início, o Observer não assume a propriedade dessa gravação e nunca a pára. Só pára gravações que ele próprio iniciou. Se o arranque automático não for reconhecido no teu layout HUD, podes usar **FORÇAR INÍCIO** e **FORÇAR FIM** no dashboard.
+
+Os resultados ficam dentro da pasta de sessões `%USERPROFILE%\\Videos\\DMGhostClipperObserver\\session-...\\matches\\MATCH-...\\`, com relatórios, logs e a pasta `clips`. A análise corre localmente através do Ollama em `127.0.0.1:11434`; não há upload para serviços cloud.
+
+**Impacto no jogo:** no modo Jogo completo, o Observer continua a fazer OCR leve da fonte de jogo durante a partida, mas adia a revisão visual pelo Qwen até a gravação terminar. A análise completa pode continuar em segundo plano depois do fim da partida.
 
 ## Modo de observação sem guardar clips
 
@@ -199,8 +218,11 @@ A primeira versão guarda um rasto de evidências e decisões, mas **não altera
 - Ollama/modelo indisponível: inicia o Ollama e confirma ollama list; não é feito qualquer download automático.
 - Windows OCR sem inglês: instala English (United States) em Settings → Time & language → Language & region → Language options → Basic typing / Optical character recognition, quando disponível.
 - Aitum Vertical não detetado: confirma que o plugin está ativo e que o OBS WebSocket está ligado; o diagnóstico mostra a versão.
-- Backtrack inativo: ativa o Backtrack nas definições do Aitum e confirma que a sua condição de arranque está satisfeita (Always on ou gravação/transmissão ativa).
-- Clip Aitum não aparece: confirma a pasta Backtrack Recording Path e a duração Backtrack Recording Length nas definições do Aitum. O pedido só é enviado após 10 segundos sem novos eventos; novos eventos reiniciam esta contagem.
+- Backtrack inativo: ativa o Backtrack nas definições do Aitum e confirma que a sua condição de arranque está satisfeita (Always on ou gravação/transmissão ativa). Isto afeta o modo Backtrack, não o modo Jogo completo.
+- Jogo completo não inicia: confirma que a pasta selecionada no dashboard é a pasta de gravação da canvas Aitum, que a canvas é 1080×1920 e que o Aitum não está já a gravar manualmente.
+- Jogo completo não termina: usa FORÇAR FIM ou revê o ocr-debug.jsonl para identificar o texto real do ecrã de resultados/lobby e ajustar os sinais do detetor.
+- Gravação terminou sem clips: confirma o log analysis-process.log e report.json na pasta matches da sessão; a IA só exporta momentos com evidência suficiente, pelo que uma análise sem clips não significa que o ficheiro original se perdeu.
+- Clip Backtrack não aparece: confirma a pasta Backtrack Recording Path e a duração Backtrack Recording Length nas definições do Aitum. O pedido só é enviado após 10 segundos sem novos eventos; novos eventos reiniciam esta contagem.
 
 ## Segurança / isolamento
 
