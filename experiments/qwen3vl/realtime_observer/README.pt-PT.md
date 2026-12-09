@@ -10,13 +10,14 @@ Este módulo é autónomo e não importa a aplicação de produção, não abre 
 2. Captura screenshots diretamente da fonte OBS escolhida (recomendado: a fonte de captura do Warzone, normalmente Game Capture).
 3. Analisa localmente o HUD com Windows OCR em inglês.
 4. Captura a imagem para OCR a 1 imagem por segundo, em 1280×720, para reduzir a carga de captura.
-5. Sinais explícitos do HUD (ENEMY DOWNED, ENEMY KILLED, ELIMINATION, DOUBLE KILL, TRIPLE KILL, SQUAD WIPE e VICTORY) recomendam diretamente um clip; o Qwen não pode vetar estes sinais.
-6. Só chama o Qwen para candidatos ambíguos, como HEADSHOT sem uma mensagem explícita de evento. Envia-lhe uma imagem reduzida, no máximo 1280×720, e uma resposta curta.
+5. O OCR recolhe texto e caixas de posição das palavras. Combinações de `MATCH STATUS`, `SCOREBOARD`, `GULAG TIMER`, `CIRCLE TIMER`, `LEGEND` e `SQUAD PING` identificam o estado de mapa/placar e suprimem os falsos eventos observados nos registos.
+6. Só sinais fortes e explícitos fora de mapa/placar (por exemplo, `ENEMY KILLED`, `ELIMINATION`, `DOUBLE KILL`, `TRIPLE KILL`, `SQUAD WIPE` e `VICTORY`) podem recomendar diretamente um clip. `ELIMINATED` isolado é ambíguo; `ENEMY DOWN/DOWNED` sem confirmação é registado, mas não gera clip.
+7. O Qwen revê candidatos ambíguos. O prompt distingue menus/placares de notificações de jogo e proíbe tratar missões como vitória. Envia no máximo uma imagem reduzida, até 1280×720.
    - O contexto inicial é 4096 tokens. Só é aumentado temporariamente para 8192 se o Ollama devolver explicitamente um erro de limite de contexto.
-7. No modo automático, agrupa os eventos aprovados numa única janela: espera 10 segundos sem novos eventos e reinicia a contagem sempre que deteta outro. No fim da janela envia um único pedido ao Aitum Vertical, evitando um ficheiro por cada derrube/kill próxima.
 8. Regista cada candidato, a decisão, a origem da decisão, a incerteza e o resultado do pedido de gravação em JSONL.
 
-**Limites importantes desta primeira versão:** a deteção é acionada por texto HUD. Não promete detetar todos os momentos visuais (clutch, jogadas engraçadas ou combates sem texto). O Qwen é conservador, mas pode errar. Os sinais explícitos do HUD são tratados como eventos de clip por regra determinística; enemy_downed nunca é convertido em kill confirmada. O sistema não confirma identidade do alvo nem contagem de kills.
+**Limites importantes:** a deteção continua dependente da legibilidade do HUD e não promete detetar todos os momentos puramente visuais (clutch, jogadas engraçadas ou combates sem texto). A supressão de menu/placar usa combinações de texto OCR, não um classificador visual de estado do jogo. As caixas de posição OCR ficam registadas para permitir rever onde cada palavra foi encontrada, sem assumir coordenadas universais para todos os layouts. O sistema não confirma a identidade do alvo nem a contagem real de kills.
+
 
 ## Qualidade e impacto no jogo
 
@@ -139,22 +140,30 @@ Os caminhos são locais. As decisões são sugestões de seleção de clips, nã
 
 ## Auto Highlights — montagem local com OCR + Qwen
 
-A análise usa **Windows OCR local + Qwen3-VL local**. O OCR percorre o HUD a cada segundo e identifica sinais explícitos como `ELIMINATION`, `2ND/3RD/4TH KILL`, `DOUBLE KILL`, `TRIPLE KILL`, `SQUAD WIPE`, `VICTORY`, `HEADSHOT` ou `ONE SHOT ONE KILL`. Estes sinais criam candidatos directamente; o Qwen não pode vetar uma eliminação que o OCR tenha reconhecido. `ENEMY DOWN/DOWNED` continua classificado apenas como derrube, nunca como kill confirmada.
+A análise usa **Windows OCR local + Qwen3-VL local**. O OCR percorre o HUD a cada segundo. Combinações de indicadores como `MATCH STATUS`, `SCOREBOARD`, `GULAG TIMER`, `CIRCLE TIMER`, `LEGEND` e `SQUAD PING` identificam estados de mapa/placar e impedem que o texto `ELIMINATED` seja tratado como uma kill. Derrubes isolados `ENEMY DOWN/DOWNED` são registados, mas não geram clips.
 
-Para vídeos verticais com webcam na metade superior e jogo na metade inferior, o extrator recorta primeiro a metade inferior. O OCR recebe a imagem completa do jogo e uma ampliação da zona habitual das medalhas/notificações HUD, com contraste e nitidez reforçados. O Qwen recebe uma amostra visual a cada 2 segundos, em folhas de contacto 2×2, para reduzir o número de chamadas; o OCR continua a analisar todos os fotogramas a cada segundo. O OCR amplia ainda a zona inferior central do HUD, onde surgem as contagens `2ND KILL`, `3RD KILL` e `4TH KILL`. O relatório guarda o texto OCR de cada amostra, incluindo quando não existem sinais reconhecidos. O Qwen também pode acrescentar momentos visuais sem texto HUD, mas pode omiti-los. Se uma resposta sair truncada, o sistema repete uma vez com JSON mais curto e limite de 900 tokens; se continuar a falhar, regista essa folha no relatório e prossegue para os restantes fotogramas e Backtracks, sem cancelar a montagem global.
+Quando o `events.jsonl` do Observer é fornecido, o analisador associa cada Backtrack a um grupo de eventos através do timestamp do nome do MP4 e do último `observed_at` no pedido Aitum. A associação é um-para-um e só é aceite quando a diferença temporal fica no intervalo de 5–25 segundos e a confiança calculada é pelo menos 0,55. Nos registos analisados, a maioria dos pares ficou entre 11–17 segundos; pares fora do intervalo (como o caso com cerca de 39 segundos) não são forçados.
 
-Os candidatos próximos são fundidos, e as janelas seleccionadas usam por defeito 6 segundos antes e apenas 4 segundos depois do último sinal, reduzindo o tempo sem acção no fim de cada clip. O resultado é uma montagem vertical H.264/AAC a 1080×1920 e 60 FPS. Os originais são sempre só de leitura.
+Num Backtrack associado, o ponto provável do evento é estimado por `duração do vídeo - diferença temporal`; o OCR e o Qwen recebem quatro fotogramas distribuídos em torno desse ponto (-3, -1, +1 e +3 segundos). Isto reduz drasticamente a hipótese de o Qwen escolher menus que surgem no início do mesmo vídeo. Se a associação não for suficientemente fiável, o analisador usa a pesquisa geral com amostras espaçadas e exclui fotogramas cujo OCR indique mapa/placar.
 
-**Limites:** ainda não associa automaticamente os horários de `events.jsonl` aos Backtracks, nem agenda a montagem para o fim de cada sessão. O relatório guarda texto OCR, sinais detectados, respostas Qwen, fotogramas e intervalos para auditoria. O reconhecimento de texto depende da legibilidade do HUD e do idioma inglês instalado; os momentos puramente visuais continuam dependentes do Qwen.
+`MOST WANTED COMPLETE`, `BOUNTY COMPLETE`, `CONTRACT COMPLETE` e desafios concluídos não são vitórias de partida. Os candidatos próximos são fundidos, e as janelas selecionadas usam por defeito 6 segundos antes e 4 segundos depois do momento escolhido. O resultado é uma montagem vertical H.264/AAC a 1080×1920 e 60 FPS. Os originais são sempre só de leitura.
+
+O relatório guarda texto OCR, sinais detetados, respostas Qwen, associação de eventos, confiança, fotogramas e intervalos para auditoria.
+
 
 Requisitos adicionais: FFmpeg e FFprobe no PATH; Ollama local com `qwen3-vl:4b-instruct` e capacidade vision; Windows OCR com English (United States) disponível. Não descarrega modelos nem usa serviços externos.
 
-A partir da raiz do projecto, executa `CRIAR_DMGHOST_HIGHLIGHTS.bat` ou:
+A partir da raiz do projecto, executa `CRIAR_DMGHOST_HIGHLIGHTS.bat`. O batch procura o `events.jsonl` da sessão Observer mais recente e passa-o automaticamente para o analisador. Para execução manual:
 
 ```powershell
 $python = ".\experiments\qwen3vl\realtime_observer\.venv\Scripts\python.exe"
-& $python ".\experiments\qwen3vl\realtime_observer\auto_highlights.py" --input-dir "D:\OBS" --output-dir "D:\OBS\DMGhostHighlights"
+$session = Get-ChildItem "$env:USERPROFILE\Videos\DMGhostClipperObserver" -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$events = Join-Path $session.FullName "events.jsonl"
+& $python ".\experiments\qwen3vl\realtime_observer\auto_highlights.py" --input-dir "D:\OBS" --output-dir "D:\OBS\DMGhostHighlights" --events-jsonl $events
 ```
+
+Confirma que o `events.jsonl` pertence à sessão que gerou os MP4 em `D:\OBS`. Se analisares ficheiros de várias sessões, corre cada lote com o respetivo log para evitar associações cruzadas.
+
 
 Para testar primeiro apenas o Backtrack em que houve a jogada, acrescenta `--file`:
 
