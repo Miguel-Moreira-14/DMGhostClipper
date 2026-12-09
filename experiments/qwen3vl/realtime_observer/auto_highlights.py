@@ -23,7 +23,7 @@ MODEL = "qwen3-vl:4b-instruct"
 DEFAULT_BEFORE_SECONDS = 6.0
 DEFAULT_AFTER_SECONDS = 4.0
 TW_GAME, TH_GAME = 544, 484
-TW_FULL, TH_FULL = 288, 512
+TW_FULL, TH_FULL = 432, 768
 OCR_GAME_W, OCR_GAME_H = 1080, 960
 OCR_FULL_W, OCR_FULL_H = 1080, 1920
 LABEL = 36
@@ -1023,8 +1023,8 @@ def main() -> int:
     args = parser.parse_args()
     if not 0.5 <= args.interval <= 5 or args.before < 0 or args.after < 0 or args.before + args.after < 2:
         parser.error("Intervalo OCR 0.5–5s; before/after não negativos e total >=2s.")
-    if not 1 <= args.qwen_every_seconds <= 30:
-        parser.error("--qwen-every-seconds tem de estar entre 1 e 30.")
+    if not 1 <= args.qwen_every_seconds <= 120:
+        parser.error("--qwen-every-seconds tem de estar entre 1 e 120.")
     try:
         select_qwen_frames([Frame("F0001", 0.0, Path("sample.jpg"))],
                            args.interval, args.qwen_every_seconds)
