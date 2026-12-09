@@ -37,6 +37,8 @@ def _canvas_record_path(config_file: Path, width: int, height: int) -> str | Non
         path = str(canvas.get("record_path") or "").strip()
         if path:
             return path
+        if canvas.get("record_advanced_settings") is True:
+            return "!AITUM_ADVANCED_PATH_REQUIRED!"
         return ""
     return None
 
@@ -48,13 +50,7 @@ def discover_aitum_recording_directory(
     fallback: Callable[[], str] | None = None,
     override: str | Path | None = None,
 ) -> tuple[Path | None, str]:
-    """Discover the selected Aitum canvas output folder without changing its settings."""
-    if override is not None and str(override).strip():
-        candidate = local_path(override)
-        if candidate.is_dir():
-            return candidate.resolve(), "config"
-        return None, f"Pasta configurada não existe: {candidate}"
-
+    """Discover the actual Aitum canvas output folder without changing plugin settings."""
     plugin_root = local_path(appdata) / "obs-studio" / "plugin_config"
     candidates: list[Path] = []
     if plugin_root.is_dir():
@@ -72,16 +68,40 @@ def discover_aitum_recording_directory(
         except OSError:
             pass
 
+    matched_canvas = False
     for config_file in candidates[:500]:
         value = _canvas_record_path(config_file, width, height)
         if value is None:
             continue
+        matched_canvas = True
+        if value == "!AITUM_ADVANCED_PATH_REQUIRED!":
+            return None, (
+                "O Aitum está em definições avançadas, mas o campo Recording Path está vazio. "
+                "Define a pasta no Aitum Vertical → Settings → Recording."
+            )
         if value:
             directory = local_path(value)
             if directory.is_dir():
                 return directory.resolve(), str(config_file)
             return None, f"A pasta Aitum configurada não existe: {directory}"
-        break
+        # Empty record_path with advanced settings disabled means the plugin
+        # inherits the OBS profile's recording directory.
+        if fallback is not None:
+            try:
+                value = fallback()
+                directory = local_path(value)
+                if directory.is_dir():
+                    return directory.resolve(), "OBS profile fallback"
+                return None, f"A pasta do perfil OBS não existe: {directory}"
+            except Exception as exc:
+                return None, f"Não foi possível descobrir a pasta OBS: {exc}"
+        return None, "O Aitum usa a pasta do perfil OBS, mas não foi possível lê-la."
+
+    if override is not None and str(override).strip():
+        candidate = local_path(override)
+        if candidate.is_dir():
+            return candidate.resolve(), "config/manual override"
+        return None, f"Pasta configurada não existe: {candidate}"
 
     if fallback is not None:
         try:
@@ -92,6 +112,8 @@ def discover_aitum_recording_directory(
             return None, f"A pasta do perfil OBS não existe: {directory}"
         except Exception as exc:
             return None, f"Não foi possível descobrir a pasta Aitum/OBS: {exc}"
+    if matched_canvas:
+        return None, "A canvas existe, mas a pasta de gravação não foi identificada."
     return None, "Não foi encontrada a pasta de gravação do Aitum."
 
 
