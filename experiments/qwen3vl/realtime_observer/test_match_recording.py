@@ -7,6 +7,7 @@ from pathlib import Path
 from match_recording import (
     build_match_analyzer_command,
     discover_aitum_recording_directory,
+    deduplicate_remuxed_recordings,
     snapshot_video_files,
     wait_for_new_recordings,
 )
@@ -70,6 +71,16 @@ class MatchRecordingHelpersTests(unittest.TestCase):
         self.assertIsNone(found)
         self.assertIn("definições avançadas", reason)
         self.assertIn("Recording Path", reason)
+
+    def test_deduplicates_original_and_remuxed_recording_by_basename(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            original = root / "match-vertical.mkv"
+            remuxed = root / "match-vertical.mp4"
+            original.write_bytes(b"mkv")
+            remuxed.write_bytes(b"mp4")
+            selected = deduplicate_remuxed_recordings([original, remuxed])
+        self.assertEqual(selected, [remuxed])
 
     def test_snapshot_and_wait_only_return_files_created_during_session(self):
         with tempfile.TemporaryDirectory() as folder:
