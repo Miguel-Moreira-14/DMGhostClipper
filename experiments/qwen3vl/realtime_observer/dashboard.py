@@ -104,6 +104,28 @@ def save_selected_source(config_path: Path, source_name: str) -> None:
             temporary_path.unlink()
 
 
+def save_recording_directory(config_path: Path, directory: str | Path) -> None:
+    """Persist only the Aitum recording directory without replacing other settings."""
+    selected = Path(directory).expanduser().resolve(strict=True)
+    if not selected.is_dir():
+        raise ValueError(f"A pasta de gravação não existe: {selected}")
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    recording = config.setdefault("recording", {})
+    if not isinstance(recording, dict):
+        raise ValueError("A configuração não contém a secção recording esperada.")
+    recording["directory"] = str(selected)
+    temporary_path = config_path.with_name(config_path.name + ".tmp")
+    try:
+        temporary_path.write_text(
+            json.dumps(config, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(temporary_path, config_path)
+    finally:
+        if temporary_path.exists():
+            temporary_path.unlink()
+
+
 def parse_dashboard_line(line: str) -> tuple[str, dict] | None:
     for marker in (
         "DASHBOARD_READY",
@@ -595,6 +617,11 @@ class ObserverDashboard:
             mustexist=True,
         )
         if not selected:
+            return
+        try:
+            save_recording_directory(CONFIG, selected)
+        except Exception as exc:
+            self._set_log(f"Não foi possível guardar a pasta no config: {exc}", RED)
             return
         self.recording_directory = str(Path(selected).resolve())
         if self.recording_folder_label is not None:
