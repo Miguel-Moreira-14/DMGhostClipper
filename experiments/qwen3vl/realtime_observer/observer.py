@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -21,6 +22,14 @@ import httpx
 from PIL import Image
 
 from obs_ws import ObsWebSocket, ObsWebSocketError
+from match_lifecycle import MatchLifecycleDetector
+from match_recording import (
+    build_match_analyzer_command,
+    discover_aitum_recording_directory,
+    run_match_analyzer,
+    snapshot_video_files,
+    wait_for_new_recordings,
+)
 
 
 HERE = Path(__file__).resolve().parent
@@ -134,6 +143,15 @@ def default_config() -> dict[str, Any]:
         "storage": {
             "directory": str(Path.home() / "Videos" / "DMGhostClipperObserver"),
         },
+        "recording": {
+            "directory": "",
+            "analysis_interval_seconds": 1.0,
+            "qwen_interval_seconds": 30.0,
+            "before_seconds": 8.0,
+            "after_seconds": 6.0,
+            "maximum_highlights": 30,
+            "file_wait_seconds": 30,
+        },
     }
 
 
@@ -153,6 +171,40 @@ def load_config(path: Path) -> dict[str, Any]:
     if not (1.0 <= quiet_seconds <= 60.0):
         raise ValueError("analysis.clip_quiet_seconds tem de estar entre 1 e 60 segundos.")
     config["analysis"]["clip_quiet_seconds"] = quiet_seconds
+    if "recording" not in config:
+        config["recording"] = {}
+    if not isinstance(config.get("recording"), dict):
+        raise ValueError("Secção de configuração inválida: recording.")
+    recording = config["recording"]
+    recording.setdefault("directory", "")
+    if not isinstance(recording["directory"], str):
+        raise ValueError("recording.directory tem de ser texto.")
+    recording.setdefault("analysis_interval_seconds", 1.0)
+    recording.setdefault("qwen_interval_seconds", 30.0)
+    recording.setdefault("before_seconds", 8.0)
+    recording.setdefault("after_seconds", 6.0)
+    recording.setdefault("maximum_highlights", 30)
+    recording.setdefault("file_wait_seconds", 30)
+    recording["analysis_interval_seconds"] = float(recording["analysis_interval_seconds"])
+    recording["qwen_interval_seconds"] = float(recording["qwen_interval_seconds"])
+    recording["before_seconds"] = float(recording["before_seconds"])
+    recording["after_seconds"] = float(recording["after_seconds"])
+    recording["maximum_highlights"] = int(recording["maximum_highlights"])
+    recording["file_wait_seconds"] = int(recording["file_wait_seconds"])
+    if not (0.5 <= recording["analysis_interval_seconds"] <= 5.0):
+        raise ValueError("recording.analysis_interval_seconds tem de estar entre 0,5 e 5.")
+    if not (1.0 <= recording["qwen_interval_seconds"] <= 120.0):
+        raise ValueError("recording.qwen_interval_seconds tem de estar entre 1 e 120.")
+    if recording["qwen_interval_seconds"] % recording["analysis_interval_seconds"] != 0:
+        raise ValueError("recording.qwen_interval_seconds tem de ser múltiplo do intervalo OCR.")
+    if recording["before_seconds"] < 0 or recording["after_seconds"] < 0:
+        raise ValueError("recording.before_seconds/after_seconds não podem ser negativos.")
+    if recording["before_seconds"] + recording["after_seconds"] < 2:
+        raise ValueError("A janela do clip tem de ter pelo menos 2 segundos.")
+    if not (1 <= recording["maximum_highlights"] <= 100):
+        raise ValueError("recording.maximum_highlights tem de estar entre 1 e 100.")
+    if not (5 <= recording["file_wait_seconds"] <= 180):
+        raise ValueError("recording.file_wait_seconds tem de estar entre 5 e 180.")
     if "aitum" not in config:
         config["aitum"] = {"canvas_width": 1080, "canvas_height": 1920}
     if not isinstance(config.get("aitum"), dict):
