@@ -60,6 +60,20 @@ class ObsWebSocketTests(unittest.TestCase):
         with self.assertRaises(ObsWebSocketError):
             parse_aitum_vendor_response({}, "status")
 
+    def test_start_aitum_backtrack_calls_canvas_vendor_command(self):
+        client = object.__new__(__import__("obs_ws").ObsWebSocket)
+        with patch.object(client, "call_aitum_request", return_value={"success": True}) as call:
+            result = client.start_aitum_backtrack(1080, 1920)
+        self.assertTrue(result["success"])
+        call.assert_called_once_with("start_backtrack", {"width": 1080, "height": 1920})
+
+    def test_stop_aitum_backtrack_calls_canvas_vendor_command(self):
+        client = object.__new__(__import__("obs_ws").ObsWebSocket)
+        with patch.object(client, "call_aitum_request", return_value={"success": True}) as call:
+            result = client.stop_aitum_backtrack(1080, 1920)
+        self.assertTrue(result["success"])
+        call.assert_called_once_with("stop_backtrack", {"width": 1080, "height": 1920})
+
     def test_start_aitum_recording_calls_canvas_vendor_command(self):
         client = object.__new__(__import__("obs_ws").ObsWebSocket)
         with patch.object(client, "call_aitum_request", return_value={"success": True}) as call:
