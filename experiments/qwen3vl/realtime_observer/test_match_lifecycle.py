@@ -47,6 +47,22 @@ class MatchLifecycleTests(unittest.TestCase):
             ("end", "YOUR SQUAD WAS ELIMINATED"),
         )
 
+    def test_scoreboard_gulag_timer_does_not_start_a_match(self):
+        text = "MATCH STATUS SCOREBOARD GULAG TIMER CIRCLE TIMER LEGEND"
+        self.assertEqual(match_signal(text), (None, None))
+        detector = MatchLifecycleDetector()
+        for _ in range(5):
+            self.assertIsNone(detector.observe(text))
+        self.assertFalse(detector.in_match)
+
+    def test_return_to_lobby_button_alone_does_not_end_a_match(self):
+        self.assertEqual(match_signal("RETURN TO LOBBY"), (None, None))
+        detector = MatchLifecycleDetector()
+        detector.force_start()
+        for _ in range(5):
+            self.assertIsNone(detector.observe("RETURN TO LOBBY"))
+        self.assertTrue(detector.in_match)
+
     def test_map_and_menu_terms_alone_do_not_start_or_end_a_match(self):
         detector = MatchLifecycleDetector()
         for text in ("MATCH STATUS SCOREBOARD", "LOBBY", "ELIMINATED", ""):
