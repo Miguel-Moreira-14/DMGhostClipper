@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+from typing import Callable, Iterable
+
+
+VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".m4v", ".ts", ".avi"}
+
+
+def local_path(value: str | Path) -> Path:
+    expanded = os.path.expandvars(str(value).strip())
+    return Path(expanded).expanduser()
+
+
+def _canvas_record_path(config_file: Path, width: int, height: int) -> str | None:
+    try:
+        data = json.loads(config_file.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    canvases = data.get("canvas") if isinstance(data, dict) else None
+    if not isinstance(canvases, list):
+        return None
+    for canvas in canvases:
+        if not isinstance(canvas, dict):
+            continue
+        if int(canvas.get("width", 0) or 0) != int(width):
+            continue
+        if int(canvas.get("height", 0) or 0) != int(height):
+            continue
+        path = str(canvas.get("record_path") or "").strip()
+        if path:
+            return path
+        return ""
+    return None
+
+
+def discover_aitum_recording_directory(
+    appdata: str | Path,
+    width: int,
+    height: int,
+    fallback: Callable[[], str] | None = None,
+    override: str | Path | None = None,
+) -> tuple[Path | None, str]:
+    """Discover the selected Aitum canvas output folder without changing its settings."""
+    if override is not None and str(override).strip():
+        candidate = local_path(override)
+        if candidate.is_dir():
+            return candidate.resolve(), "config"
+        return None, f"Pasta configurada não existe: {candidate}"
+
+    plugin_root = local_path(appdata) / "obs-studio" / "plugin_config"
+    candidates: list[Path] = []
+    if plugin_root.is_dir():
+        preferred = (
+            plugin_root / "vertical-canvas" / "config.json",
+            plugin_root / "aitum-vertical-canvas" / "config.json",
+            plugin_root / "VerticalCanvas" / "config.json",
+        )
+        candidates.extend(path for path in preferred if path.is_file())
+        try:
+            candidates.extend(
+                path for path in plugin_root.rglob("config.json")
+                if path not in candidates
+            )
+        except OSError:
+            pass
+
+    for config_file in candidates[:500]:
+        value = _canvas_record_path(config_file, width, height)
+        if value is None:
+            continue
+        if value:
+            directory = local_path(value)
+            if directory.is_dir():
+                return directory.resolve(), str(config_file)
+            return None, f"A pasta Aitum configurada não existe: {directory}"
+        break
+
+    if fallback is not None:
+        try:
+            value = fallback()
+            directory = local_path(value)
+            if directory.is_dir():
+                return directory.resolve(), "OBS profile fallback"
+            return None, f"A pasta do perfil OBS não existe: {directory}"
+        except Exception as exc:
+            return None, f"Não foi possível descobrir a pasta Aitum/OBS: {exc}"
+    return None, "Não foi encontrada a pasta de gravação do Aitum."
+
+
+def snapshot_video_files(directory: Path) -> set[str]:
+    if not directory.is_dir():
+        raise NotADirectoryError(directory)
+    return {
+        str(path.resolve()).casefold()
+        for path in directory.iterdir()
+        if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS
+    }
+
+
+def wait_for_new_recordings(
+    directory: Path,
+    baseline: set[str],
+    started_at: float,
+    stopped_at: float,
+    timeout_seconds: float = 30.0,
+    stable_polls: int = 3,
+    poll_interval: float = 1.0,
+) -> list[Path]:
+    """Wait for new Aitum output files to stop changing after the recording closes."""
+    if not directory.is_dir():
+        raise NotADirectoryError(directory)
+    deadline = time.monotonic() + max(1.0, float(timeout_seconds))
+    last_signature: tuple[tuple[str, int, int], ...] | None = None
+    stable_count = 0
+    selected: list[Path] = []
+    while time.monotonic() < deadline:
+        current: list[tuple[str, int, int]] = []
+        for path in directory.iterdir():
+            if not path.is_file() or path.suffix.lower() not in VIDEO_EXTENSIONS:
+                continue
+            resolved = str(path.resolve()).casefold()
+            if resolved in baseline:
+                continue
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            # On Windows st_ctime is the creation time. The small grace period
+            # allows Aitum's optional post-recording remux to create its final file.
+            created = getattr(stat, "st_ctime", stat.st_mtime)
+            if created < started_at - 5.0 or created > stopped_at + 12.0:
+                continue
+            if stat.st_size <= 0:
+                continue
+            current.append((str(path.resolve()), int(stat.st_size), int(stat.st_mtime_ns)))
+        current.sort()
+        signature = tuple(current)
+        if signature and signature == last_signature:
+            stable_count += 1
+        else:
+            stable_count = 0
+        if signature and stable_count >= stable_polls:
+            selected = [Path(item[0]) for item in current]
+            break
+        last_signature = signature
+        time.sleep(max(0.1, float(poll_interval)))
+    return selected
+
+
+def build_match_analyzer_command(
+    python: str | Path,
+    script: str | Path,
+    videos: Iterable[Path],
+    output_dir: Path,
+    model: str,
+    interval: float = 1.0,
+    qwen_interval: float = 30.0,
+    before: float = 8.0,
+    after: float = 6.0,
+    maximum_highlights: int = 30,
+) -> list[str]:
+    video_list = [Path(video).resolve(strict=True) for video in videos]
+    if not video_list:
+        raise ValueError("Não foram recebidas gravações para analisar.")
+    for video in video_list:
+        if video.suffix.lower() not in VIDEO_EXTENSIONS:
+            raise ValueError(f"Formato de gravação não suportado: {video.suffix}")
+    command = [
+        str(python), "-u", str(script),
+        "--input-dir", str(video_list[0].parent),
+        "--output-dir", str(output_dir),
+        "--model", str(model),
+        "--interval", str(float(interval)),
+        "--qwen-every-seconds", str(float(qwen_interval)),
+        "--gameplay-region", "full",
+        "--before", str(float(before)),
+        "--after", str(float(after)),
+        "--minimum-score", "3",
+        "--maximum-highlights", str(int(maximum_highlights)),
+        "--timeout", "240",
+        "--individual-clips",
+        "--no-montage",
+    ]
+    for video in video_list:
+        command.extend(["--input-video", str(video)])
+    return command
+
+
+def run_match_analyzer(command: list[str], log_path: Path, timeout: int = 43200) -> int:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("w", encoding="utf-8", errors="replace") as log:
+        completed = subprocess.run(
+            command,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            timeout=max(60, int(timeout)),
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    return int(completed.returncode)
