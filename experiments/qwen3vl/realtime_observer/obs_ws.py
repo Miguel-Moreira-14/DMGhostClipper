@@ -281,6 +281,24 @@ class ObsWebSocket:
         request_data = build_aitum_canvas_request(width, height, filename)
         return self.call_aitum_request("save_backtrack", request_data)
 
+    def start_aitum_recording(self, width: int, height: int) -> dict[str, Any]:
+        """Start the recording output of one exact Aitum Vertical canvas."""
+        request_data = build_aitum_canvas_request(width, height)
+        return self.call_aitum_request("start_recording", request_data)
+
+    def stop_aitum_recording(self, width: int, height: int) -> dict[str, Any]:
+        """Stop the recording output of one exact Aitum Vertical canvas."""
+        request_data = build_aitum_canvas_request(width, height)
+        return self.call_aitum_request("stop_recording", request_data)
+
+    def get_record_directory(self) -> str:
+        """Read the normal OBS profile recording directory as Aitum fallback."""
+        response = self.request("GetRecordDirectory")
+        directory = response.get("recordDirectory")
+        if not isinstance(directory, str) or not directory.strip():
+            raise ObsWebSocketError("OBS não devolveu a pasta de gravação do perfil.")
+        return directory.strip()
+
     def get_inputs(self) -> list[dict[str, Any]]:
         response = self.request("GetInputList")
         inputs = response.get("inputs", [])
