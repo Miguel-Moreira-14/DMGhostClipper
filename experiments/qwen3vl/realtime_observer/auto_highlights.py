@@ -685,7 +685,7 @@ def select_anchor_frames(
     """Select four distinct samples spanning the event instead of scanning the full MP4."""
     if not frames:
         return []
-    count = max(1, min(int(count), len(frames)))
+    count = max(1, min(int(count), len(frames), 4))
     # Always include the frame nearest the event itself, then sample around it.
     offsets = [0.0, -1.0, 1.0, -2.0]
     targets = [anchor_seconds + offsets[i] for i in range(count)]
