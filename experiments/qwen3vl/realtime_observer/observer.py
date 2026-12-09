@@ -866,6 +866,7 @@ def finalize_candidate(
     pending: list[tuple[Future[dict[str, Any]], dict[str, Any]]],
     max_pending: int,
     run_dir: Path,
+    auto_save: bool,
 ) -> None:
     signals = set(candidate.get("signals", []))
     confirmed_signals = {
@@ -1200,7 +1201,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     persist_candidate_images(candidate, run_dir)
                     finalize_candidate(
                         candidate, executor, config, pending,
-                        int(config["analysis"]["max_pending_qwen"]), run_dir
+                        int(config["analysis"]["max_pending_qwen"]), run_dir, auto_save
                     )
 
                 if active_candidate is None:
@@ -1245,6 +1246,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     pending,
                     int(config["analysis"]["max_pending_qwen"]),
                     run_dir,
+                    auto_save,
                 )
 
             finished: list[tuple[Future[dict[str, Any]], dict[str, Any]]] = [
@@ -1394,6 +1396,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     pending,
                     int(config["analysis"]["max_pending_qwen"]),
                     run_dir,
+                    auto_save,
                 )
             except Exception as exc:
                 print(f"[AVISO] Último candidato não foi colocado na fila Qwen: {exc}")
