@@ -25,7 +25,7 @@ if ($LASTEXITCODE -ne 0) { throw "Falha ao instalar dependencias no ambiente iso
 
 Write-Host ""
 Write-Host "===== COMPILACAO E TESTES =====" -ForegroundColor Cyan
-& $Python -m py_compile (Join-Path $Here "observer.py") (Join-Path $Here "obs_ws.py") (Join-Path $Here "dashboard.py") (Join-Path $Here "auto_highlights.py")
+& $Python -m py_compile (Join-Path $Here "observer.py") (Join-Path $Here "obs_ws.py") (Join-Path $Here "dashboard.py") (Join-Path $Here "auto_highlights.py") (Join-Path $Here "match_lifecycle.py") (Join-Path $Here "match_recording.py")
 if ($LASTEXITCODE -ne 0) { throw "Erro de sintaxe Python." }
 & $Python -m unittest discover -s $Here -p "test_*.py" -v
 if ($LASTEXITCODE -ne 0) { throw "Os testes do observador falharam." }
