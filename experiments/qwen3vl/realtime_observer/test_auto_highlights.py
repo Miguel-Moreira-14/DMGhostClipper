@@ -134,6 +134,8 @@ class AutoHighlightsTests(unittest.TestCase):
     def test_detects_ordinal_kill_count(self):
         self.assertIn("ordinal_kill", detect_hud_signals("470 XP ENEMY DOWNED 4TH KILL"))
         self.assertEqual(detected_kill_count("2ND KILL 3RD KILL 4TH KILL"), 4)
+        self.assertIn("ordinal_kill", detect_hud_signals("10TH KILL"))
+        self.assertEqual(detected_kill_count("8TH KILL 10TH KILL"), 10)
 
     def test_default_postroll_ends_four_seconds_after_last_hud_signal(self):
         frame = Frame("F0002", 10.0, Path("f2.jpg"), "HEADSHOT ELIMINATION")
