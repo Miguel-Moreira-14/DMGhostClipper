@@ -1125,10 +1125,18 @@ class ObserverDashboard:
                     self._refresh_mode_buttons()
                 elif status == "error":
                     error_event = str(payload.get("event") or "")
-                    if error_event in {"start_failed", "file_not_found", "invalid_recording_directory"}:
+                    if error_event in {"start_failed", "file_not_found", "invalid_recording_directory", "aitum_path_not_configured"}:
                         self._set_status("recording", False, "FALHA GRAVAÇÃO")
                     elif error_event == "stop_failed":
                         self._set_status("recording", True, "PARAGEM PENDENTE")
+                    detected_directory = str(payload.get("recording_directory") or "")
+                    if detected_directory:
+                        self.recording_directory = detected_directory
+                        if self.recording_folder_label is not None:
+                            self.recording_folder_label.configure(
+                                text=f"PASTA AITUM DETETADA: {detected_directory}",
+                                fg=GREEN,
+                            )
                     self._set_log(
                         str(payload.get("error") or payload.get("message") or "Erro na gravação da partida."),
                         RED,
