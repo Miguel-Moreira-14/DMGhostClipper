@@ -1445,7 +1445,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
 
     def apply_recording_control(control: dict[str, Any]) -> None:
         nonlocal recording_mode, pending_recording_mode, recording_directory, recording_directory_source
-        nonlocal last_mode_command_id
+        nonlocal last_mode_command_id, scheduled_save
         command_id = str(control.get("command_id") or "")
         if not command_id or command_id == last_mode_command_id:
             return
@@ -1461,6 +1461,8 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     "status": "folder_ready",
                     "recording_directory": str(recording_directory),
                 })
+                if recording_mode == "full" and match_detector.in_match and not active_match_recording:
+                    begin_detected_match(match_detector.last_signal or "JOGO JÁ EM CURSO", "folder_selected")
             else:
                 emit_dashboard("DASHBOARD_MATCH", {
                     "status": "error",
@@ -1489,6 +1491,9 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             else:
                 recording_mode = requested_mode
                 pending_recording_mode = None
+                if recording_mode == "full" and scheduled_save is not None:
+                    scheduled_save = None
+                    emit_dashboard("DASHBOARD_BATCH", {"clear": True})
                 emit_dashboard("DASHBOARD_STATUS", {
                     "observer": True,
                     "recording_mode": recording_mode,
@@ -1944,8 +1949,9 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
         for future, candidate in pending:
             try:
                 result = future.result(timeout=float(config["ollama"]["timeout_seconds"]) + 5)
-                log_candidate_result(run_dir, candidate, result, None, auto_save)
-                if auto_save and result.get("decision") == "save_clip":
+                backtrack_save_enabled = auto_save and recording_mode == "backtrack"
+                log_candidate_result(run_dir, candidate, result, None, backtrack_save_enabled)
+                if backtrack_save_enabled and result.get("decision") == "save_clip":
                     scheduled_save, merged = queue_clip_batch(
                         scheduled_save,
                         candidate,
@@ -1959,11 +1965,14 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                             flush=True,
                         )
             except Exception as exc:
-                log_candidate_result(run_dir, candidate, None, str(exc), auto_save)
+                log_candidate_result(
+                    run_dir, candidate, None, str(exc),
+                    auto_save and recording_mode == "backtrack",
+                )
 
         # On Ctrl+C, flush the single accumulated batch once instead of
         # waiting for the quiet period or creating one file per event.
-        if auto_save and scheduled_save is not None:
+        if auto_save and recording_mode == "backtrack" and scheduled_save is not None:
             batch_candidate = scheduled_save["candidate"]
             try:
                 print(
