@@ -4,7 +4,7 @@ from pathlib import Path
 from auto_highlights import (
     Frame, Pick, build_hud_picks, build_video_filter, detect_hud_signals,
     DEFAULT_AFTER_SECONDS, compact_retry_schema, detected_kill_count,
-    hud_focus_box, merge_overlaps, is_menu_or_map_screen,
+    hud_focus_box, merge_overlaps, is_menu_or_map_screen, clip_output_name,
     match_backtracks_to_events, select_anchor_frames,
     select_qwen_frames, validate,
 )
@@ -18,6 +18,13 @@ class AutoHighlightsTests(unittest.TestCase):
             Frame("F0002", 2.0, Path("f2.jpg")),
             Frame("F0003", 4.0, Path("f3.jpg")),
         ]
+
+    def test_individual_clip_filename_is_safe_and_includes_category_and_timestamp(self):
+        pick = Pick(
+            Path("D:/OBS/Match.mkv"), "F0001", 42.6, "double_kill",
+            5, "Dupla eliminação", "DOUBLE KILL", 34.0, 51.0, True,
+        )
+        self.assertEqual(clip_output_name(2, pick), "02_double_kill_000043s.mp4")
 
     def test_validate_maps_exact_frame_id_and_bounds_segment(self):
         data = {"highlights": [{
