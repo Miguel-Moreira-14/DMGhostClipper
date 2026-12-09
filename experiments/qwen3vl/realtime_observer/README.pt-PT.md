@@ -46,14 +46,26 @@ Não são instalados modelos nem drivers. O instalador só cria um ambiente Pyth
 
 ## Instalação
 
-Abrir PowerShell normal (não é necessário executar como Administrador), ir para a raiz do clone e executar:
+Para atualizar um clone já existente, abrir PowerShell normal (não é necessário executar como Administrador) e executar:
 
 ```powershell
 Set-Location 'E:\Projectos\DMGhostClipper-QwenPoC'
+git status --short
+git switch experiment/qwen3vl-poc
+git pull --ff-only origin experiment/qwen3vl-poc
+```
+
+Se `git status --short` apresentar alguma linha, **não continues** com a mudança de ramo/atualização; guarda ou faz commit das alterações locais primeiro.
+
+Depois de obter a versão atualizada, executa `ATUALIZAR_E_INSTALAR_OBSERVER.bat` na raiz do projeto. Este atualizador repete a verificação de segurança, só usa o ramo `experiment/qwen3vl-poc`, atualiza por fast-forward e chama o instalador. Se detetar alterações locais, pára sem apagar ou sobrescrever ficheiros.
+
+Em alternativa, executa diretamente:
+
+```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\realtime_observer\install.ps1'
 ```
 
-O script cria experiments/qwen3vl/realtime_observer/.venv, instala as dependências, compila os módulos do Observer, Dashboard e Auto Highlights e executa os testes unitários.
+O instalador cria `experiments/qwen3vl/realtime_observer/.venv`, instala as dependências nesse ambiente isolado, compila os módulos do Observer, Dashboard e Auto Highlights e executa os testes unitários.
 
 ## Preparar OBS pela primeira vez
 
