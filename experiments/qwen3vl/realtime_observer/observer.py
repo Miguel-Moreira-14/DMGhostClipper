@@ -1385,6 +1385,9 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
         nonlocal active_match_recording
         if recording_mode != "full":
             return
+        if active_match_recording and active_match_recording.get("owned") is True:
+            print("[JOGO COMPLETO] Já existe uma gravação desta sessão em curso.", flush=True)
+            return
         try:
             active_match_recording = start_owned_match_recording(
                 obs, config, recording_directory
@@ -1426,6 +1429,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
     def finish_detected_match(signal: str, origin: str = "ocr") -> None:
         nonlocal active_match_recording, recording_mode, pending_recording_mode
         recording = active_match_recording
+        stop_completed = not (recording and recording.get("owned") is True)
         if recording and recording.get("owned") is True:
             match_id = str(recording["match_id"])
             emit_dashboard("DASHBOARD_MATCH", {
@@ -1445,6 +1449,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     "videos": [str(path) for path in videos],
                 })
                 active_match_recording = None
+                stop_completed = True
                 if videos:
                     emit_dashboard("DASHBOARD_MATCH", {
                         "status": "analysing",
@@ -1466,7 +1471,8 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                         flush=True,
                     )
             except Exception as exc:
-                active_match_recording = None
+                # Keep ownership so a manual retry (or shutdown) can stop only our output.
+                stop_completed = False
                 emit_dashboard("DASHBOARD_MATCH", {
                     "status": "error",
                     "event": "stop_failed",
@@ -1475,7 +1481,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 })
                 print(f"[JOGO COMPLETO] Falha ao fechar gravação {match_id}: {exc}", flush=True)
 
-        if pending_recording_mode is not None:
+        if pending_recording_mode is not None and stop_completed:
             recording_mode = pending_recording_mode
             pending_recording_mode = None
             emit_dashboard("DASHBOARD_STATUS", {
@@ -1570,11 +1576,18 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
 
         action = str(control.get("action") or "none")
         if action == "force_start":
-            if recording_mode == "full" and not match_detector.in_match:
-                transition = match_detector.force_start("INÍCIO MANUAL")
-                begin_detected_match(transition.signal, "manual")
+            if recording_mode == "full":
+                if not match_detector.in_match:
+                    transition = match_detector.force_start("INÍCIO MANUAL")
+                    signal = transition.signal
+                else:
+                    signal = "REINÍCIO MANUAL / RETENTATIVA"
+                if not active_match_recording:
+                    begin_detected_match(signal, "manual")
         elif action == "force_end":
-            if match_detector.in_match:
+            if match_detector.in_match or (
+                active_match_recording and active_match_recording.get("owned") is True
+            ):
                 transition = match_detector.force_end("FIM MANUAL")
                 finish_detected_match(transition.signal, "manual")
 
