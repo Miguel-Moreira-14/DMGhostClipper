@@ -751,6 +751,39 @@ def make_montage(ffmpeg: str, picks: list[Pick], output: Path, log: Path) -> Non
                 "-movflags", "+faststart", str(output)]
     run(command, 3600, log)
 
+def clip_output_name(index: int, pick: Pick) -> str:
+    category = re.sub(r"[^A-Za-z0-9_-]+", "_", pick.category).strip("_") or "highlight"
+    seconds = max(0, int(round(pick.seconds)))
+    return f"{index:02d}_{category}_{seconds:06d}s.mp4"
+
+
+def make_individual_clips(
+    ffmpeg: str, picks: list[Pick], output_dir: Path, log_dir: Path,
+) -> list[str]:
+    """Render one self-contained vertical MP4 per approved highlight."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    outputs: list[str] = []
+    for index, pick in enumerate(picks, 1):
+        output = output_dir / clip_output_name(index, pick)
+        duration = max(2.0, pick.end - pick.start)
+        command = [
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+            "-ss", f"{pick.start:.3f}", "-i", str(pick.source),
+            "-t", f"{duration:.3f}", "-map", "0:v:0", "-map", "0:a:0?",
+            "-vf",
+            "scale=1080:1920:force_original_aspect_ratio=decrease,"
+            "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1",
+            "-r", "60", "-c:v", "libx264", "-preset", "veryfast",
+            "-crf", "19", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+            str(output),
+        ]
+        run(command, 1800, log_dir / f"clip-{index:03d}.log")
+        outputs.append(str(output))
+        print(f"[CLIP CRIADO] {output}", flush=True)
+    return outputs
+
+
 def serialize(p: Pick) -> dict[str, Any]:
     return {"source": str(p.source), "frame_id": p.frame_id, "time_seconds": p.seconds,
             "category": p.category, "score": p.score, "reason": p.reason,
@@ -762,6 +795,8 @@ def analyze(
     after: float, minimum: int, maximum: int, timeout: int,
     names: list[str] | None = None, qwen_every: float = 2.0,
     gameplay_region: str = "bottom-half", events_jsonl: Path | None = None,
+    input_videos: list[Path] | None = None, individual_clips: bool = False,
+    create_montage: bool = True,
 ) -> dict[str, Any]:
     ffmpeg, ffprobe = tools()
     model = check_model(model, timeout)
@@ -774,12 +809,26 @@ def analyze(
         events_jsonl = events_jsonl.expanduser().resolve(strict=True)
         if not events_jsonl.is_file():
             raise FileNotFoundError(f"events.jsonl não é um ficheiro: {events_jsonl}")
-    files = sorted(input_dir.glob("Backtrack*.mp4"), key=lambda p: (p.stat().st_mtime_ns, p.name.lower()))
+    if input_videos:
+        files = []
+        allowed_extensions = {".mp4", ".mkv", ".mov", ".m4v", ".ts", ".avi"}
+        for item in input_videos:
+            source = item.expanduser().resolve(strict=True)
+            if not source.is_file() or source.suffix.lower() not in allowed_extensions:
+                raise ValueError(f"Vídeo de entrada não suportado: {source}")
+            files.append(source)
+        files = sorted(files, key=lambda p: (p.stat().st_mtime_ns, p.name.lower()))
+    else:
+        files = sorted(
+            input_dir.glob("Backtrack*.mp4"),
+            key=lambda p: (p.stat().st_mtime_ns, p.name.lower()),
+        )
     if names:
         wanted = {x.casefold() for x in names}
         files = [p for p in files if p.name.casefold() in wanted]
     if not files:
-        raise FileNotFoundError(f"Não encontrei Backtrack*.mp4 em {input_dir}")
+        expected = "os vídeos indicados" if input_videos else "Backtrack*.mp4"
+        raise FileNotFoundError(f"Não encontrei {expected} em {input_dir}")
     select_qwen_frames([Frame("F0001", 0.0, Path("sample.jpg"))], interval, qwen_every)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     run_dir = output_dir / f"analysis-{stamp}"
@@ -899,10 +948,14 @@ def analyze(
     ranked = sorted(all_picks, key=lambda p: (CATEGORIES[p.category], p.score), reverse=True)
     chosen = sorted(ranked[:maximum], key=lambda p: (p.source.name.lower(), p.start))
     montage = None
-    if chosen:
+    if chosen and create_montage:
         montage_path = output_dir / f"DMGhostPT_Highlights_{stamp}.mp4"
         make_montage(ffmpeg, chosen, montage_path, run_dir / "montage.log")
         montage = str(montage_path)
+    individual_output = (
+        make_individual_clips(ffmpeg, chosen, run_dir / "clips", run_dir / "clip-logs")
+        if chosen and individual_clips else []
+    )
     report_path = run_dir / "report.json"
     qwen_failed_sheets = sum(
         1 for video in video_reports
@@ -925,13 +978,16 @@ def analyze(
         "videos": video_reports,
         "qwen_failed_sheets": qwen_failed_sheets,
         "selected_highlights": [serialize(p) for p in chosen],
+        "individual_clips": individual_output,
         "montage": montage, "report": str(report_path),
     }
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     return report
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Cria uma montagem a partir dos Backtracks do Aitum usando Qwen local.")
+    parser = argparse.ArgumentParser(
+        description="Analisa Backtracks ou gravações completas do Aitum com Windows OCR e Qwen local."
+    )
     parser.add_argument("--input-dir", type=Path, default=Path(r"D:\OBS"))
     parser.add_argument("--output-dir", type=Path, default=Path(r"D:\OBS\DMGhostHighlights"))
     parser.add_argument("--model", default=MODEL)
@@ -948,6 +1004,18 @@ def main() -> int:
     parser.add_argument("--maximum-highlights", type=int, default=10)
     parser.add_argument("--timeout", type=int, default=240)
     parser.add_argument("--file", action="append")
+    parser.add_argument(
+        "--input-video", type=Path, action="append",
+        help="Vídeo(s) exacto(s) a analisar; aceita MKV/MP4/MOV/AVI/TS.",
+    )
+    parser.add_argument(
+        "--individual-clips", action="store_true",
+        help="Cria um ficheiro MP4 vertical separado para cada highlight aprovado.",
+    )
+    parser.add_argument(
+        "--no-montage", action="store_true",
+        help="Não cria a montagem compilada; útil para processar partidas completas.",
+    )
     parser.add_argument(
         "--events-jsonl", type=Path,
         help="events.jsonl da sessão Observer correspondente; centra cada Backtrack no evento que o originou."
@@ -969,19 +1037,25 @@ def main() -> int:
             args.input_dir, args.output_dir, args.model, args.interval,
             args.before, args.after, args.minimum_score, args.maximum_highlights,
             args.timeout, args.file, args.qwen_every_seconds, args.gameplay_region,
-            args.events_jsonl,
+            args.events_jsonl, args.input_video,
+            args.individual_clips, not args.no_montage,
         )
         print(json.dumps({
             "model": report["model"], "ocr_engine": report["ocr_engine"],
             "videos": len(report["videos"]),
             "highlights": len(report["selected_highlights"]),
             "qwen_failed_sheets": report["qwen_failed_sheets"],
+            "individual_clips": len(report.get("individual_clips", [])),
             "montage": report["montage"], "report": report["report"],
         }, ensure_ascii=False, indent=2))
+        if report.get("individual_clips"):
+            print(f"Clips individuais criados: {len(report['individual_clips'])}")
         if report["montage"]:
             print(f"Montagem criada: {report['montage']}")
-        else:
+        if not report["selected_highlights"]:
             print("Análise concluída: não foram encontrados momentos aprovados; não foi criado MP4.")
+        elif not report.get("individual_clips") and not report["montage"]:
+            print("Análise concluída; não foi pedida a renderização de clips ou montagem.")
         return 0
     except Exception as exc:
         print(f"ERRO: {exc}", file=sys.stderr, flush=True)
