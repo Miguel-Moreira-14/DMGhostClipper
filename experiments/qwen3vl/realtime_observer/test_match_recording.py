@@ -1,0 +1,84 @@
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from match_recording import (
+    build_match_analyzer_command,
+    discover_aitum_recording_directory,
+    snapshot_video_files,
+    wait_for_new_recordings,
+)
+
+
+class MatchRecordingHelpersTests(unittest.TestCase):
+    def test_discovers_record_path_for_matching_aitum_canvas(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            appdata = root / "AppData"
+            plugin = appdata / "obs-studio" / "plugin_config" / "vertical-canvas"
+            plugin.mkdir(parents=True)
+            recordings = root / "VerticalRecordings"
+            recordings.mkdir()
+            (plugin / "config.json").write_text(json.dumps({
+                "canvas": [
+                    {"width": 1080, "height": 1920, "record_path": str(recordings)},
+                    {"width": 720, "height": 1280, "record_path": str(root / "other")},
+                ]
+            }), encoding="utf-8")
+            found, source = discover_aitum_recording_directory(appdata, 1080, 1920)
+        self.assertEqual(found, recordings.resolve())
+        self.assertIn("config.json", source)
+
+    def test_uses_obs_directory_fallback_when_aitum_uses_main_settings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            appdata = root / "AppData"
+            plugin = appdata / "obs-studio" / "plugin_config" / "vertical-canvas"
+            plugin.mkdir(parents=True)
+            (plugin / "config.json").write_text(json.dumps({
+                "canvas": [{"width": 1080, "height": 1920, "record_path": ""}]
+            }), encoding="utf-8")
+            recordings = root / "OBSRecordings"
+            recordings.mkdir()
+            found, source = discover_aitum_recording_directory(
+                appdata, 1080, 1920, fallback=lambda: str(recordings)
+            )
+        self.assertEqual(found, recordings.resolve())
+        self.assertEqual(source, "OBS profile fallback")
+
+    def test_snapshot_and_wait_only_return_files_created_during_session(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            old_file = directory / "old.mkv"
+            old_file.write_bytes(b"old")
+            baseline = snapshot_video_files(directory)
+            started = time.time()
+            new_file = directory / "new-vertical.mkv"
+            new_file.write_bytes(b"new-recording")
+            stopped = time.time() + 0.1
+            files = wait_for_new_recordings(
+                directory, baseline, started - 1, stopped + 1,
+                timeout_seconds=3, stable_polls=1, poll_interval=0.1,
+            )
+        self.assertEqual(files, [new_file.resolve()])
+
+    def test_analyzer_command_uses_full_vertical_frame_and_individual_clips(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            video = root / "match.mkv"
+            video.write_bytes(b"placeholder")
+            command = build_match_analyzer_command(
+                "python.exe", "auto_highlights.py", [video],
+                root / "Highlights", "qwen3-vl:4b-instruct",
+            )
+        self.assertIn("--gameplay-region", command)
+        self.assertEqual(command[command.index("--gameplay-region") + 1], "full")
+        self.assertIn("--individual-clips", command)
+        self.assertIn("--no-montage", command)
+        self.assertIn(str(video.resolve()), command)
+
+
+if __name__ == "__main__":
+    unittest.main()
