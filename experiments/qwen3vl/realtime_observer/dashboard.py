@@ -8,8 +8,9 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 import tkinter as tk
-from tkinter import ttk
+from tkinter import filedialog, ttk
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -111,6 +112,8 @@ def parse_dashboard_line(line: str) -> tuple[str, dict] | None:
         "DASHBOARD_BATCH",
         "DASHBOARD_CLIP",
         "DASHBOARD_STOPPED",
+        "DASHBOARD_MATCH",
+        "DASHBOARD_MATCH_ANALYSIS",
     ):
         prefix = f"[{marker}] "
         if line.startswith(prefix):
@@ -166,6 +169,9 @@ class ObserverDashboard:
         self.mode_buttons: dict[str, tk.Button] = {}
         self.mode_caption: tk.Label | None = None
         self.center_status: tk.Label | None = None
+        self.mode_file: Path | None = None
+        self.recording_directory = ""
+        self.recording_folder_label: tk.Label | None = None
 
         self._build_dashboard()
         self._show_password_dialog()
@@ -369,10 +375,40 @@ class ObserverDashboard:
         self.mode_buttons["full"].pack(fill="x")
         self.mode_caption = self._label(
             mode_box,
-            "Backtrack está operacional. Jogo completo será ativado na integração do detetor de partidas.",
+            "Backtrack selecionado. Os clips são guardados após eventos HUD confirmados.",
             8, MUTED, bg=PANEL_ALT, wraplength=500, justify="left",
         )
         self.mode_caption.pack(anchor="w", pady=(4, 0))
+
+        folder_row = tk.Frame(mode_box, bg=PANEL_ALT)
+        folder_row.pack(fill="x", pady=(8, 0))
+        self.recording_folder_label = self._label(
+            folder_row, "PASTA AITUM: a detetar automaticamente...", 7, MUTED,
+            bg=PANEL_ALT, wraplength=390, justify="left",
+        )
+        self.recording_folder_label.pack(side="left", fill="x", expand=True)
+        self.recording_folder_button = tk.Button(
+            folder_row, text="ESCOLHER PASTA", command=self._choose_recording_folder,
+            bg="#202B3A", fg=TEXT, activebackground="#34445B",
+            activeforeground="white", relief="flat", bd=0, padx=10, pady=5,
+            font=("Segoe UI", 7, "bold"), cursor="hand2",
+        )
+        self.recording_folder_button.pack(side="right", padx=(8, 0))
+
+        manual_row = tk.Frame(mode_box, bg=PANEL_ALT)
+        manual_row.pack(fill="x", pady=(8, 0))
+        tk.Button(
+            manual_row, text="FORÇAR INÍCIO", command=lambda: self._send_match_action("force_start"),
+            bg="#243A2B", fg="#BFFFC5", activebackground="#31563D",
+            activeforeground="white", relief="flat", bd=0, padx=10, pady=6,
+            font=("Segoe UI", 8, "bold"), cursor="hand2",
+        ).pack(side="left", fill="x", expand=True, padx=(0, 5))
+        tk.Button(
+            manual_row, text="FORÇAR FIM", command=lambda: self._send_match_action("force_end"),
+            bg="#48202A", fg="#FFE5E8", activebackground="#642B38",
+            activeforeground="white", relief="flat", bd=0, padx=10, pady=6,
+            font=("Segoe UI", 8, "bold"), cursor="hand2",
+        ).pack(side="left", fill="x", expand=True, padx=(5, 0))
 
         timer_card = tk.Frame(
             center, bg="#161D29", padx=13, pady=10,
@@ -478,27 +514,107 @@ class ObserverDashboard:
         canvas.create_text(cx, cy+42, text="OBSERVER", fill=TEXT, font=("Segoe UI", 17, "bold"))
         canvas.create_window(cx, cy+70, window=self.center_status)
 
-    def _select_recording_mode(self, mode: str) -> None:
-        if mode == "full":
-            self._set_log(
-                "O modo Jogo completo ainda está em integração; mantém o Backtrack para evitar uma falsa indicação de gravação.",
-                AMBER,
-            )
+    def _write_recording_control(self, action: str = "none") -> None:
+        if self.mode_file is None:
+            self._set_log("O canal de controlo do modo ainda não está disponível.", AMBER)
             return
-        self.recording_mode = "backtrack"
+        payload = {
+            "mode": self.recording_mode,
+            "action": action,
+            "command_id": uuid.uuid4().hex,
+            "recording_directory": self.recording_directory,
+        }
+        temporary = self.mode_file.with_name(self.mode_file.name + ".tmp")
+        try:
+            self.mode_file.parent.mkdir(parents=True, exist_ok=True)
+            temporary.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            os.replace(temporary, self.mode_file)
+        except OSError as exc:
+            self._set_log(f"Não foi possível enviar comando ao Observer: {exc}", RED)
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _refresh_mode_buttons(self, pending_mode: str | None = None) -> None:
+        selected = pending_mode or self.recording_mode
         self.mode_buttons["backtrack"].configure(
-            text="●  BACKTRACK  |  ATIVO", bg="#351019", fg=TEXT,
-            activebackground="#4A1420",
+            text=("●  BACKTRACK  |  ATIVO" if selected == "backtrack" else "BACKTRACK"),
+            bg=("#351019" if selected == "backtrack" else "#171D27"),
+            fg=(TEXT if selected == "backtrack" else MUTED),
+            activebackground=("#4A1420" if selected == "backtrack" else "#202A38"),
         )
         self.mode_buttons["full"].configure(
-            text="◷  JOGO COMPLETO", bg="#171D27", fg=MUTED,
-            activebackground="#202A38",
+            text=("●  JOGO COMPLETO  |  ATIVO" if selected == "full" else "JOGO COMPLETO"),
+            bg=("#351019" if selected == "full" else "#171D27"),
+            fg=(TEXT if selected == "full" else MUTED),
+            activebackground=("#4A1420" if selected == "full" else "#202A38"),
         )
-        self.mode_caption.configure(
-            text="Backtrack ativo: guarda clips após eventos confirmados. Jogo completo ficará disponível após a integração do detetor de partidas.",
-            fg=MUTED,
+        if pending_mode:
+            self.mode_caption.configure(
+                text=f"Modo {pending_mode.upper()} pedido. Será ativado quando a gravação da partida atual terminar.",
+                fg=AMBER,
+            )
+        elif selected == "full":
+            directory_text = self.recording_directory or "seleciona a pasta de gravações do Aitum"
+            self.mode_caption.configure(
+                text=(
+                    "Jogo completo: o Observer deteta início/fim, controla o Aitum Vertical "
+                    "e analisa a gravação depois da partida. Pasta: " + directory_text
+                ),
+                fg=TEXT,
+            )
+        else:
+            self.mode_caption.configure(
+                text="Backtrack: mantém o buffer Aitum e guarda clips após eventos confirmados.",
+                fg=MUTED,
+            )
+
+    def _select_recording_mode(self, mode: str) -> None:
+        if mode not in {"backtrack", "full"}:
+            return
+        self.recording_mode = mode
+        self._refresh_mode_buttons()
+        self._write_recording_control()
+        self._set_log(
+            "Modo Jogo completo solicitado." if mode == "full" else "Modo Backtrack solicitado.",
+            GREEN,
         )
-        self._set_log("Modo Backtrack selecionado.", GREEN)
+
+    def _choose_recording_folder(self) -> None:
+        initial = self.recording_directory or str(Path.home())
+        selected = filedialog.askdirectory(
+            parent=self.root,
+            title="Selecionar pasta de gravação do Aitum Vertical",
+            initialdir=initial,
+            mustexist=True,
+        )
+        if not selected:
+            return
+        self.recording_directory = str(Path(selected).resolve())
+        if self.recording_folder_label is not None:
+            self.recording_folder_label.configure(
+                text=f"PASTA AITUM: {self.recording_directory}", fg=GREEN
+            )
+        self._write_recording_control()
+        self._refresh_mode_buttons()
+        self._set_log("Pasta de gravação do Aitum enviada ao Observer.", GREEN)
+
+    def _send_match_action(self, action: str) -> None:
+        if action not in {"force_start", "force_end"}:
+            return
+        if self.recording_mode != "full":
+            self._set_log("Seleciona primeiro o modo Jogo completo.", AMBER)
+            return
+        self._write_recording_control(action)
+        self._set_log(
+            "Comando de início manual enviado." if action == "force_start"
+            else "Comando de fim manual enviado.",
+            AMBER,
+        )
 
     def _update_detection_metrics(self) -> None:
         maximum = max(5, max(self.detection_counts.values(), default=0))
@@ -868,7 +984,20 @@ class ObserverDashboard:
             if event == "DASHBOARD_READY":
                 self.ready = True
                 self.stop_file = Path(payload["stop_file"]) if payload.get("stop_file") else None
+                self.mode_file = Path(payload["mode_file"]) if payload.get("mode_file") else None
+                self.recording_mode = str(payload.get("recording_mode") or "backtrack")
+                self.recording_directory = str(payload.get("recording_directory") or "")
+                if self.recording_folder_label is not None:
+                    self.recording_folder_label.configure(
+                        text=(
+                            f"PASTA AITUM: {self.recording_directory}"
+                            if self.recording_directory else
+                            "PASTA AITUM: não encontrada automaticamente — seleciona a pasta"
+                        ),
+                        fg=GREEN if self.recording_directory else AMBER,
+                    )
                 self._apply_status(payload)
+                self._refresh_mode_buttons()
                 source_name = str(payload.get("source_name") or "")
                 if source_name and self.source_caption is not None:
                     self.source_caption.configure(text=f"FONTE OBS: {source_name}")
@@ -898,6 +1027,62 @@ class ObserverDashboard:
                 else:
                     self._clear_batch()
                     self._set_log(f"Falha no pedido Aitum: {payload.get('error', 'erro desconhecido')}", RED)
+            elif event == "DASHBOARD_MATCH":
+                status = str(payload.get("status") or "")
+                match_id = str(payload.get("match_id") or "")
+                if status in {"recording", "match_started"}:
+                    self._set_status("recording", True, "A GRAVAR JOGO")
+                    self._set_log(
+                        f"Partida detetada: {payload.get('signal', 'sinal confirmado')}. "
+                        "Aitum Vertical está a gravar.",
+                        GREEN,
+                    )
+                elif status in {"closing", "analysing", "match_ended"}:
+                    self._set_status("recording", False, "A FECHAR / ANALISAR")
+                    self._set_log(
+                        f"Partida terminada {match_id}. A preparar análise local.",
+                        AMBER,
+                    )
+                elif status == "folder_ready":
+                    self.recording_directory = str(payload.get("recording_directory") or "")
+                    if self.recording_folder_label is not None:
+                        self.recording_folder_label.configure(
+                            text=f"PASTA AITUM: {self.recording_directory}", fg=GREEN
+                        )
+                    self._refresh_mode_buttons()
+                elif status == "error":
+                    self._set_log(
+                        str(payload.get("error") or payload.get("message") or "Erro na gravação da partida."),
+                        RED,
+                    )
+                elif status == "external_recording":
+                    self._set_log(
+                        str(payload.get("message") or "O Aitum já estava a gravar; não foi assumido controlo."),
+                        AMBER,
+                    )
+            elif event == "DASHBOARD_MATCH_ANALYSIS":
+                status = str(payload.get("status") or "")
+                if status == "started":
+                    self._set_log(
+                        f"A analisar partida {payload.get('match_id')} com Windows OCR e Qwen local...",
+                        AMBER,
+                    )
+                elif status == "completed":
+                    clip_files = payload.get("clip_files") or []
+                    created = len(clip_files)
+                    self.clip_count += created
+                    self._set_clip_count()
+                    self.stat_labels["clips"].configure(text=str(self.clip_count))
+                    self._set_log(
+                        f"Análise concluída: {created} clips individuais criados. "
+                        f"Saída: {payload.get('output_dir', '')}",
+                        GREEN,
+                    )
+                elif status == "failed":
+                    self._set_log(
+                        f"Falha na análise da partida: {payload.get('error') or payload.get('log') or 'ver log'}",
+                        RED,
+                    )
             elif event == "DASHBOARD_STOPPED":
                 self._set_log("Observer parado.", AMBER)
             return
@@ -914,6 +1099,18 @@ class ObserverDashboard:
 
     def _apply_status(self, payload: dict) -> None:
         self._set_status("observer", payload.get("observer") is True, "ONLINE" if payload.get("observer") else "PARADO")
+        mode = payload.get("recording_mode")
+        pending_mode = payload.get("pending_recording_mode")
+        if mode in {"backtrack", "full"}:
+            self.recording_mode = str(mode)
+            self._refresh_mode_buttons(
+                str(pending_mode) if pending_mode in {"backtrack", "full"} else None
+            )
+        directory = str(payload.get("recording_directory") or "")
+        if directory and directory != self.recording_directory:
+            self.recording_directory = directory
+            if self.recording_folder_label is not None:
+                self.recording_folder_label.configure(text=f"PASTA AITUM: {directory}", fg=GREEN)
         if self.center_status is not None:
             self.center_status.configure(
                 text="ATIVO" if payload.get("observer") is True else "OFFLINE",
