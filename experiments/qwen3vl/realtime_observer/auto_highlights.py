@@ -277,7 +277,7 @@ def detected_kill_count(text: str) -> int | None:
     """Return the largest ordinal kill count explicitly visible in the HUD."""
     matches = [
         int(match.group(1))
-        for match in re.finditer(r"\b(\d{1,3})\s*(?:ST|ND|RD|TH)\s+KILL\b", text or "", re.IGNORECASE)
+        for match in re.finditer(r"\b(\d{1,3})\s*(?:ST|ND|RD|TH)\s*[:.,;|]?\s*KILL\b", text or "", re.IGNORECASE)
     ]
     return max(matches) if matches else None
 
