@@ -1018,6 +1018,177 @@ def finalize_candidate(
     )
 
 
+def read_recording_control(path: Path) -> dict[str, Any]:
+    """Read the dashboard's atomic mode/control file; invalid writes are ignored."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    mode = payload.get("mode")
+    if mode not in {"backtrack", "full"}:
+        payload["mode"] = "backtrack"
+    return payload
+
+
+def save_match_record(run_dir: Path, payload: dict[str, Any]) -> None:
+    write_jsonl(run_dir / "matches.jsonl", {
+        "observed_at": utc_now(),
+        **payload,
+    })
+
+
+def start_owned_match_recording(
+    obs: ObsWebSocket,
+    config: dict[str, Any],
+    recording_directory: Path | None,
+) -> dict[str, Any] | None:
+    """Start Aitum recording only when it was idle; never adopt manual recordings."""
+    width = int(config["aitum"]["canvas_width"])
+    height = int(config["aitum"]["canvas_height"])
+    status = obs.get_aitum_status(width, height)
+    if status.get("success") is not True:
+        raise RuntimeError("Aitum não encontrou a canvas vertical configurada.")
+    if status.get("recording") is True:
+        print(
+            "[JOGO COMPLETO] O Aitum já estava a gravar. "
+            "Não vou assumir controlo nem parar essa gravação.",
+            flush=True,
+        )
+        return None
+    if recording_directory is None or not recording_directory.is_dir():
+        raise RuntimeError(
+            "A pasta de gravação do Aitum não foi identificada. "
+            "Define a pasta nas opções de gravação do dashboard."
+        )
+
+    baseline = snapshot_video_files(recording_directory)
+    started_at = time.time()
+    response = obs.start_aitum_recording(width, height)
+    if response.get("success") is not True:
+        raise RuntimeError("O Aitum não aceitou iniciar a gravação vertical.")
+
+    deadline = time.monotonic() + 8.0
+    while time.monotonic() < deadline:
+        live = obs.get_aitum_status(width, height)
+        if live.get("success") is True and live.get("recording") is True:
+            match_id = "MATCH-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6].upper()
+            print(
+                f"[JOGO COMPLETO] Aitum começou a gravar a partida ({width}x{height}).",
+                flush=True,
+            )
+            return {
+                "match_id": match_id,
+                "started_at": started_at,
+                "baseline": baseline,
+                "directory": recording_directory,
+                "owned": True,
+            }
+        time.sleep(0.4)
+    raise RuntimeError("O Aitum aceitou o comando, mas não confirmou GRAVAÇÃO ATIVA.")
+
+
+def stop_owned_match_recording(
+    obs: ObsWebSocket,
+    config: dict[str, Any],
+    recording: dict[str, Any],
+) -> tuple[list[Path], float]:
+    """Stop only a recording started by this Observer and wait for its files to settle."""
+    if not recording or recording.get("owned") is not True:
+        return [], time.time()
+    width = int(config["aitum"]["canvas_width"])
+    height = int(config["aitum"]["canvas_height"])
+    obs.stop_aitum_recording(width, height)
+    deadline = time.monotonic() + 12.0
+    while time.monotonic() < deadline:
+        status = obs.get_aitum_status(width, height)
+        if status.get("success") is True and status.get("recording") is not True:
+            stopped_at = time.time()
+            directory = Path(recording["directory"])
+            files = wait_for_new_recordings(
+                directory,
+                set(recording.get("baseline") or set()),
+                float(recording["started_at"]),
+                stopped_at,
+                timeout_seconds=float(config["recording"]["file_wait_seconds"]),
+                stable_polls=2,
+                poll_interval=1.0,
+            )
+            return files, stopped_at
+        time.sleep(0.4)
+    raise RuntimeError("O Aitum não confirmou o fim da gravação vertical.")
+
+
+def launch_match_analysis(
+    videos: list[Path],
+    run_dir: Path,
+    config: dict[str, Any],
+    match_id: str,
+) -> None:
+    """Launch local OCR/Qwen analysis without blocking live Observer monitoring."""
+    output_dir = run_dir / "matches" / match_id
+    script = HERE / "auto_highlights.py"
+    command = build_match_analyzer_command(
+        sys.executable,
+        script,
+        videos,
+        output_dir,
+        config["ollama"]["model"],
+        interval=float(config["recording"]["analysis_interval_seconds"]),
+        qwen_interval=float(config["recording"]["qwen_interval_seconds"]),
+        before=float(config["recording"]["before_seconds"]),
+        after=float(config["recording"]["after_seconds"]),
+        maximum_highlights=int(config["recording"]["maximum_highlights"]),
+    )
+    log_path = output_dir / "analysis-process.log"
+
+    def run() -> None:
+        emit_dashboard("DASHBOARD_MATCH_ANALYSIS", {
+            "status": "started",
+            "match_id": match_id,
+            "videos": [str(path) for path in videos],
+            "output_dir": str(output_dir),
+        })
+        try:
+            code = run_match_analyzer(command, log_path)
+            report_files = sorted(output_dir.glob("analysis-*/report.json"))
+            clips = []
+            report_path = report_files[-1] if report_files else None
+            if report_path and report_path.is_file():
+                report_data = json.loads(report_path.read_text(encoding="utf-8"))
+                clips = report_data.get("individual_clips", [])
+            emit_dashboard("DASHBOARD_MATCH_ANALYSIS", {
+                "status": "completed" if code == 0 else "failed",
+                "match_id": match_id,
+                "return_code": code,
+                "clips": len(clips),
+                "clip_files": clips,
+                "output_dir": str(output_dir),
+                "report": str(report_path) if report_path else None,
+                "log": str(log_path),
+            })
+            print(
+                f"[ANÁLISE PARTIDA] {match_id} | código={code} | "
+                f"clips={len(clips)} | saída={output_dir}",
+                flush=True,
+            )
+        except Exception as exc:
+            emit_dashboard("DASHBOARD_MATCH_ANALYSIS", {
+                "status": "failed",
+                "match_id": match_id,
+                "error": str(exc),
+                "log": str(log_path),
+            })
+            print(f"[ANÁLISE PARTIDA] Falhou {match_id}: {exc}", flush=True)
+
+    threading.Thread(
+        target=run,
+        daemon=True,
+        name=f"match-analysis-{match_id}",
+    ).start()
+
+
 def configure(config_path: Path) -> None:
     print("===== CONFIGURAÇÃO DO OBSERVADOR DMGHOSTCLIPPER =====")
     url = input("OBS WebSocket [ws://127.0.0.1:4455]: ").strip() or "ws://127.0.0.1:4455"
