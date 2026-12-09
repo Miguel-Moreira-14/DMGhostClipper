@@ -171,6 +171,7 @@ class ObserverDashboard:
         self.center_status: tk.Label | None = None
         self.mode_file: Path | None = None
         self.recording_directory = ""
+        self.pending_recording_mode: str | None = None
         self.recording_folder_label: tk.Label | None = None
 
         self._build_dashboard()
@@ -519,7 +520,7 @@ class ObserverDashboard:
             self._set_log("O canal de controlo do modo ainda não está disponível.", AMBER)
             return
         payload = {
-            "mode": self.recording_mode,
+            "mode": self.pending_recording_mode or self.recording_mode,
             "action": action,
             "command_id": uuid.uuid4().hex,
             "recording_directory": self.recording_directory,
@@ -577,6 +578,7 @@ class ObserverDashboard:
         if mode not in {"backtrack", "full"}:
             return
         self.recording_mode = mode
+        self.pending_recording_mode = None
         self._refresh_mode_buttons()
         self._write_recording_control()
         self._set_log(
@@ -1103,9 +1105,10 @@ class ObserverDashboard:
         pending_mode = payload.get("pending_recording_mode")
         if mode in {"backtrack", "full"}:
             self.recording_mode = str(mode)
-            self._refresh_mode_buttons(
+            self.pending_recording_mode = (
                 str(pending_mode) if pending_mode in {"backtrack", "full"} else None
             )
+            self._refresh_mode_buttons(self.pending_recording_mode)
         directory = str(payload.get("recording_directory") or "")
         if directory and directory != self.recording_directory:
             self.recording_directory = directory
