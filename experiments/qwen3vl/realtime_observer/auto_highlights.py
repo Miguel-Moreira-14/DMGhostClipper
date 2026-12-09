@@ -41,7 +41,7 @@ HUD_PATTERNS = {
     "double_kill": re.compile(r"\bDOUBLE\s+KILL\b", re.IGNORECASE),
     "victory": re.compile(r"\bVICTORY\b|\bWARZONE\s+WIN\b", re.IGNORECASE),
     "enemy_killed": re.compile(r"\bENEMY\s+KILLED\b", re.IGNORECASE),
-    "ordinal_kill": re.compile(r"\b([1-9])(?:ST|ND|RD|TH)\s+KILL\b", re.IGNORECASE),
+    "ordinal_kill": re.compile(r"\b(\d{1,3})\s*(?:ST|ND|RD|TH)\s+KILL\b", re.IGNORECASE),
     "one_shot_one_kill": re.compile(r"\bONE\s+SHOT\s*[,;:]?\s*ONE\s+KILL\b", re.IGNORECASE),
     # The word ELIMINATED is common in scoreboard/legend UI; do not treat it as a kill toast.
     "elimination": re.compile(r"\bELIMINATION\b", re.IGNORECASE),
@@ -277,7 +277,7 @@ def detected_kill_count(text: str) -> int | None:
     """Return the largest ordinal kill count explicitly visible in the HUD."""
     matches = [
         int(match.group(1))
-        for match in re.finditer(r"\b([1-9])(?:ST|ND|RD|TH)\s+KILL\b", text or "", re.IGNORECASE)
+        for match in re.finditer(r"\b(\d{1,3})\s*(?:ST|ND|RD|TH)\s+KILL\b", text or "", re.IGNORECASE)
     ]
     return max(matches) if matches else None
 
@@ -525,7 +525,7 @@ def ask_qwen(model: str, sheet: Path, frames: list[Frame], timeout: int) -> dict
 
 CONFIRMED_KILL_EVIDENCE = re.compile(
     r"\b(?:ELIMINATION|ELIMINATED|ENEMY\s+KILLED|DOUBLE\s+KILL|TRIPLE\s+KILL|"
-    r"[1-9](?:ST|ND|RD|TH)\s+KILL|SQUAD\s+WIPE)\b",
+    r"\d{1,3}\s*(?:ST|ND|RD|TH)\s+KILL|SQUAD\s+WIPE)\b",
     re.IGNORECASE,
 )
 DOWNED_EVIDENCE = re.compile(r"\bENEMY\s+DOWN(?:ED)?\b", re.IGNORECASE)
