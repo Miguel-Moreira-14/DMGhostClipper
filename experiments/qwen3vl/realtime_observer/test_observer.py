@@ -22,6 +22,7 @@ from observer import (
     finalize_candidate,
     capture_ocr,
     log_ocr_debug_sample,
+    log_full_mode_live_event,
 )
 
 
@@ -33,6 +34,53 @@ def raw_response(payload, done_reason="stop"):
 
 
 class RealtimeObserverTests(unittest.TestCase):
+    def test_full_match_mode_logs_kill_signal_for_post_match_analysis_without_live_qwen(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        candidate = {
+            "event_id": "EVT-FULL-MODE-KILL",
+            "observed_at": "2026-12-09T14:00:00+00:00",
+            "elapsed_seconds": 18.0,
+            "ocr_text": "3RD KILL",
+            "signals": ["ordinal_kill"],
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            with patch("observer.emit_dashboard") as emit:
+                log_full_mode_live_event(candidate, Path(folder))
+            records = [
+                json.loads(line)
+                for line in (Path(folder) / "events.jsonl").read_text(encoding="utf-8").splitlines()
+            ]
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["decision"], "deferred_to_match_analysis")
+        self.assertEqual(records[0]["category"], "elimination")
+        self.assertEqual(records[0]["recording_mode"], "full")
+        emit.assert_called_once()
+
+    def test_full_match_mode_keeps_downed_event_separate_from_kill(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        candidate = {
+            "event_id": "EVT-FULL-MODE-DOWN",
+            "observed_at": "2026-12-09T14:00:00+00:00",
+            "elapsed_seconds": 18.0,
+            "ocr_text": "ENEMY DOWNED",
+            "signals": ["enemy_downed"],
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            with patch("observer.emit_dashboard") as emit:
+                log_full_mode_live_event(candidate, Path(folder))
+            record = json.loads(
+                (Path(folder) / "events.jsonl").read_text(encoding="utf-8").splitlines()[0]
+            )
+        self.assertEqual(record["category"], "enemy_downed")
+        self.assertEqual(record["decision"], "ignore")
+        emit.assert_called_once()
+
     def test_downed_candidate_finalization_logs_in_both_save_modes(self):
         import tempfile
         from concurrent.futures import ThreadPoolExecutor
