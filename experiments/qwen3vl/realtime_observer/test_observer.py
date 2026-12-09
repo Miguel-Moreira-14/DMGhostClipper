@@ -248,6 +248,15 @@ class RealtimeObserverTests(unittest.TestCase):
         self.assertEqual(result["decision"], "save_clip")
         self.assertEqual(result["category"], "elimination")
 
+    def test_tenth_and_spaced_ordinal_kill_are_detected(self):
+        for text in ("10TH KILL", "10 TH KILL"):
+            with self.subTest(text=text):
+                signals = detect_hud_signals(text)
+                self.assertIn("ordinal_kill", signals)
+                result = hud_trigger_result({"signals": signals, "ocr_text": text})
+                self.assertIsNotNone(result)
+                self.assertEqual(result["category"], "elimination")
+
     def test_one_shot_one_kill_is_a_confirmed_live_hud_signal(self):
         signals = detect_hud_signals("ONE SHOT, ONE KILL")
         self.assertIn("one_shot_one_kill", signals)
