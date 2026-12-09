@@ -27,9 +27,12 @@ def _canvas_record_path(config_file: Path, width: int, height: int) -> str | Non
     for canvas in canvases:
         if not isinstance(canvas, dict):
             continue
-        if int(canvas.get("width", 0) or 0) != int(width):
+        try:
+            canvas_width = int(canvas.get("width", 0) or 0)
+            canvas_height = int(canvas.get("height", 0) or 0)
+        except (TypeError, ValueError):
             continue
-        if int(canvas.get("height", 0) or 0) != int(height):
+        if canvas_width != int(width) or canvas_height != int(height):
             continue
         path = str(canvas.get("record_path") or "").strip()
         if path:
