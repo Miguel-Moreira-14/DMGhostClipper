@@ -9,10 +9,23 @@ from dashboard import (
     parse_dashboard_line,
     save_selected_source,
     save_recording_directory,
+    next_recording_mode,
 )
 
 
 class DashboardProtocolTests(unittest.TestCase):
+    def test_backtrack_button_toggles_between_backtrack_and_off(self):
+        self.assertEqual(next_recording_mode("off", "backtrack"), "backtrack")
+        self.assertEqual(next_recording_mode("backtrack", "backtrack"), "off")
+
+    def test_full_match_button_toggles_between_full_and_off(self):
+        self.assertEqual(next_recording_mode("off", "full"), "full")
+        self.assertEqual(next_recording_mode("full", "full"), "off")
+
+    def test_clicking_other_mode_switches_exclusively(self):
+        self.assertEqual(next_recording_mode("backtrack", "full"), "full")
+        self.assertEqual(next_recording_mode("full", "backtrack"), "backtrack")
+
     def test_source_options_identify_game_capture_and_capture_card(self):
         options = format_source_options([
             {"inputName": "PS5 Capture", "inputKind": "dshow_input"},
