@@ -48,6 +48,29 @@ class MatchRecordingHelpersTests(unittest.TestCase):
         self.assertEqual(found, recordings.resolve())
         self.assertEqual(source, "OBS profile fallback")
 
+    def test_advanced_aitum_recording_requires_its_own_path(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            appdata = root / "AppData"
+            plugin = appdata / "obs-studio" / "plugin_config" / "vertical-canvas"
+            plugin.mkdir(parents=True)
+            profile = root / "OBSRecordings"
+            profile.mkdir()
+            (plugin / "config.json").write_text(json.dumps({
+                "canvas": [{
+                    "width": 1080, "height": 1920,
+                    "record_path": "",
+                    "record_advanced_settings": True,
+                }]
+            }), encoding="utf-8")
+            found, reason = discover_aitum_recording_directory(
+                appdata, 1080, 1920,
+                fallback=lambda: str(profile),
+            )
+        self.assertIsNone(found)
+        self.assertIn("definições avançadas", reason)
+        self.assertIn("Recording Path", reason)
+
     def test_snapshot_and_wait_only_return_files_created_during_session(self):
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)
