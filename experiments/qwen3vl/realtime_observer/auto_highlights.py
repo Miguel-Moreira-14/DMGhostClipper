@@ -686,7 +686,8 @@ def select_anchor_frames(
     if not frames:
         return []
     count = max(1, min(int(count), len(frames)))
-    offsets = [-3.0, -1.0, 1.0, 3.0]
+    # Always include the frame nearest the event itself, then sample around it.
+    offsets = [0.0, -1.0, 1.0, -2.0]
     targets = [anchor_seconds + offsets[i] for i in range(count)]
     chosen: list[Frame] = []
     used: set[str] = set()
