@@ -9,7 +9,7 @@ Este módulo é autónomo e não importa a aplicação de produção, não abre 
 1. Liga ao OBS Studio através do obs-websocket 5.x em 127.0.0.1:4455.
 2. Captura screenshots diretamente da fonte OBS escolhida (recomendado: a fonte de captura do Warzone, normalmente Game Capture).
 3. Analisa localmente o HUD com Windows OCR em inglês.
-4. Captura a imagem para OCR a 1 imagem por segundo, em 1280×720, para reduzir a carga de captura.
+4. Captura a imagem para OCR a 2 imagens por segundo, em 1600×900 e JPEG 90, para ler melhor o texto pequeno do HUD sem alterar a saída de vídeo do OBS.
 5. O OCR recolhe texto e caixas de posição das palavras. Combinações de `MATCH STATUS`, `SCOREBOARD`, `GULAG TIMER`, `CIRCLE TIMER`, `LEGEND` e `SQUAD PING` identificam o estado de mapa/placar e suprimem os falsos eventos observados nos registos.
 6. Só sinais fortes e explícitos fora de mapa/placar (por exemplo, `ENEMY KILLED`, `ELIMINATION`, `2ND/3RD/4TH KILL`, `ONE SHOT, ONE KILL`, `DOUBLE KILL`, `TRIPLE KILL`, `SQUAD WIPE` e `VICTORY`) podem recomendar diretamente um clip. `ELIMINATED` isolado é ambíguo; `ENEMY DOWN/DOWNED` sem confirmação é registado, mas não gera clip.
 7. O Qwen revê candidatos ambíguos. O prompt distingue menus/placares de notificações de jogo e proíbe tratar missões como vitória. Envia no máximo uma imagem reduzida, até 1280×720.
@@ -25,7 +25,7 @@ Este módulo é autónomo e não importa a aplicação de produção, não abre 
 - Os screenshots de análise são enviados diretamente do Python para o Windows OCR através de memória (Base64 + stream WinRT), sem criar ficheiros temporários no disco. Os frames dos candidatos enviados ao Qwen são guardados apenas localmente para auditoria.
 - Os clips automáticos são pedidos ao Backtrack do Aitum Vertical através do vendor API local do OBS WebSocket, indicando explicitamente a largura e altura da canvas alvo. Vários eventos detetados antes de terminar a janela de 10 segundos sem atividade são agrupados num único pedido/clip; cada novo evento reinicia a contagem. A predefinição é 1080×1920, que é também a resolução por defeito do plugin; altera `aitum.canvas_width` e `aitum.canvas_height` no ficheiro de configuração se a tua canvas usar outra resolução.
 - O Aitum responde se aceitou o pedido, mas a API atual não devolve o caminho final nem uma confirmação de conclusão do ficheiro. O observador regista o pedido aceite; confirma o MP4 na pasta definida em Backtrack Recording Path.
-- O perfil de baixo impacto limita a captura a 1280×720, qualidade JPEG 78 e 1 screenshot/s. O Qwen recebe no máximo uma imagem reduzida por candidato, contexto até 4096 tokens e resposta curta; só existe um pedido Qwen pendente de cada vez.
+- O perfil de captura para OCR usa 1600×900, qualidade JPEG 90 e 2 screenshots/s. Isto afeta apenas as imagens internas de análise: não altera a resolução, FPS, bitrate nem qualidade da transmissão OBS. O Qwen continua a receber no máximo uma imagem reduzida por candidato, contexto até 4096 tokens e resposta curta; só existe um pedido Qwen pendente de cada vez.
 - Os três frames originais do candidato continuam guardados localmente para auditoria, sem serem enviados todos ao Qwen.
 - Não existem serviços cloud, upload, telemetria, proxy ou fallback externo. O Ollama é fixado em http://127.0.0.1:11434.
 
@@ -145,6 +145,7 @@ Este modo não envia pedidos de gravação ao Aitum. Termina com Ctrl+C. Analisa
 
 Por sessão, cria uma pasta em %USERPROFILE%\Videos\DMGhostClipperObserver\ com:
 - events.jsonl: candidatos OCR, sinais, decisão Qwen, incerteza e caminho do replay;
+- ocr-debug.jsonl: texto OCR local sempre que o texto reconhecido muda, resolução da amostra, sinais encontrados e caixas das palavras; útil para diagnosticar eventos de HUD que não geraram candidato;
 - candidate-frames/: screenshots de cada candidato para revisão manual;
 - session.jsonl: modo e fim da sessão.
 
