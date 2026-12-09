@@ -32,5 +32,14 @@
   },
   "storage": {
     "directory": "%USERPROFILE%\\Videos\\DMGhostClipperObserver"
+  },
+  "recording": {
+    "directory": "",
+    "analysis_interval_seconds": 1,
+    "qwen_interval_seconds": 30,
+    "before_seconds": 8,
+    "after_seconds": 6,
+    "maximum_highlights": 30,
+    "file_wait_seconds": 30
   }
 }
