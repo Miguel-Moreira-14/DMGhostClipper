@@ -43,7 +43,8 @@ HUD_PATTERNS = {
     "enemy_killed": re.compile(r"\bENEMY\s+KILLED\b", re.IGNORECASE),
     "ordinal_kill": re.compile(r"\b([1-9])(?:ST|ND|RD|TH)\s+KILL\b", re.IGNORECASE),
     "one_shot_one_kill": re.compile(r"\bONE\s+SHOT\s*[,;:]?\s*ONE\s+KILL\b", re.IGNORECASE),
-    "elimination": re.compile(r"\bELIMINAT(?:ION|ED)\b", re.IGNORECASE),
+    # The word ELIMINATED is common in scoreboard/legend UI; do not treat it as a kill toast.
+    "elimination": re.compile(r"\bELIMINATION\b", re.IGNORECASE),
     "headshot": re.compile(r"\bHEADSHOT\b", re.IGNORECASE),
     "enemy_downed": re.compile(r"\bENEMY\s+DOWN(?:ED)?\b", re.IGNORECASE),
 }
@@ -76,14 +77,15 @@ SCHEMA = {
     }},
     "required": ["highlights"], "additionalProperties": False,
 }
-PROMPT = """És um analista de highlights de Call of Duty Warzone.
-A imagem é uma folha de contacto 2x2 do mesmo vídeo: lê as quatro células por linhas, da esquerda para a direita. Cada célula contém um ID e o tempo relativo.
-As amostras mostram a região de jogo escolhida; no modo bottom-half, a metade superior com a webcam foi removida para tornar o HUD e a acção maiores.
-O mapa inclui texto detectado pelo Windows OCR local. Usa-o como pista e confirma, sempre que possível, que é coerente com a imagem.
-Escolhe até 3 momentos com evidência visível: ELIMINATION/ELIMINATED, 2ND/3RD/4TH KILL, DOUBLE KILL, TRIPLE KILL, SQUAD WIPE, VICTORY, HEADSHOT ou combate excepcionalmente intenso.
-Quando o HUD mostra claramente uma eliminação, não a ignores por ser uma imagem estática. Uma indicação HEADSHOT ELIMINATION é evidência de eliminação; ONE SHOT ONE KILL e LONGSHOT são indicadores de apoio.
-Não escolhas apenas corrida, mira, loot, explosões genéricas ou tiros sem evidência de resultado.
-ENEMY DOWN/DOWNED significa apenas derrube, nunca eliminação confirmada. Não inventes kills, nomes, contadores, texto HUD ou resultados.
+PROMPT = """És um analista conservador de highlights de Call of Duty Warzone.
+A imagem é uma folha de contacto 2x2 do mesmo vídeo: lê as células por linhas, da esquerda para a direita. Cada célula contém um ID e o tempo relativo.
+As amostras estão centradas no evento que originou o Backtrack quando existe associação por timestamp; nesse caso, não escolhas momentos fora dessa janela.
+O mapa inclui texto detectado pelo Windows OCR local. Usa-o como pista, mas confirma sempre na imagem.
+Escolhe apenas momentos com evidência visual real: ELIMINATION, 2ND/3RD/4TH KILL, DOUBLE KILL, TRIPLE KILL, SQUAD WIPE, vitória verdadeira ou combate excepcionalmente intenso.
+Texto de SCOREBOARD, MATCH STATUS, GULAG TIMER, CIRCLE TIMER, LEGEND, SQUAD PING, mapa, placar ou menu não é evidência de kill, mesmo que contenha ELIMINATED.
+MOST WANTED COMPLETE, BOUNTY COMPLETE, CONTRACT COMPLETE, DAILY CHALLENGE e qualquer missão/desafio concluído nunca significam vitória da partida. VICTORY só é válido quando a imagem mostra claramente vitória da partida Warzone.
+ENEMY DOWN/DOWNED significa apenas derrube, nunca eliminação confirmada; não selecciones derrubes isolados como highlight.
+Não escolhas corrida, mira, loot, explosões genéricas ou tiros sem evidência de resultado. Não inventes kills, nomes, contadores, texto HUD ou resultados.
 Devolve o ID exacto da melhor célula como âncora. Score 5 = evento extraordinário e claro; 4 = eliminação clara ou momento muito bom; 3 = interessante; 1-2 = não incluir. Se não houver evidência clara, devolve lista vazia.
 Não repitas o mesmo momento. Escreve reason e visible_evidence em português de Portugal. Responde apenas com o JSON exigido."""
 
@@ -234,9 +236,39 @@ def hud_focus_box(width: int, height: int) -> tuple[int, int, int, int]:
     )
 
 
-def detect_hud_signals(text: str) -> list[str]:
-    """Recognise explicit Warzone HUD labels without treating a down as a kill."""
+MENU_MAP_PATTERNS = {
+    "match_status": re.compile(r"\bMATCH\s*STATUS\b", re.IGNORECASE),
+    "scoreboard": re.compile(r"\bSCOREBOARD\b", re.IGNORECASE),
+    "gulag_timer": re.compile(r"\bGULAG\s+TIMER\b", re.IGNORECASE),
+    "circle_timer": re.compile(r"\bCIRCLE\s+TIMER\b", re.IGNORECASE),
+    "legend": re.compile(r"\bLEGEND\b", re.IGNORECASE),
+    "squad_ping": re.compile(r"\bSQUAD\s+PING\b", re.IGNORECASE),
+}
+MISSION_COMPLETE = re.compile(
+    r"\b(?:MOST\s+WANTED|BOUNTY|CONTRACT|DAILY\s+CHALLENGE|CHALLENGE)\b",
+    re.IGNORECASE,
+)
+
+
+def is_menu_or_map_screen(text: str) -> bool:
+    """Detect the combined map/scoreboard OCR signature found in live session logs."""
     if not isinstance(text, str) or not text.strip():
+        return False
+    matches = {name for name, pattern in MENU_MAP_PATTERNS.items() if pattern.search(text)}
+    if "scoreboard" in matches and matches.intersection({
+        "match_status", "gulag_timer", "circle_timer", "legend", "squad_ping"
+    }):
+        return True
+    if "match_status" in matches and matches.intersection({
+        "gulag_timer", "circle_timer", "legend", "squad_ping"
+    }):
+        return True
+    return len(matches) >= 3
+
+
+def detect_hud_signals(text: str) -> list[str]:
+    """Recognise HUD labels only when OCR does not identify a map/scoreboard state."""
+    if not isinstance(text, str) or not text.strip() or is_menu_or_map_screen(text):
         return []
     return [name for name, pattern in HUD_PATTERNS.items() if pattern.search(text)]
 
@@ -310,13 +342,16 @@ def build_hud_picks(
         score = HUD_SCORE[best_signal]
         if best_signal == "ordinal_kill" and kill_count is not None and kill_count >= 3:
             score = 5
+        # A down alone is not a highlight and must not enter the final montage.
+        accepted = score >= minimum and category != "enemy_downed"
         detections.append({
             "frame_id": frame.id, "time_seconds": frame.seconds,
             "signals": signals, "text": visible_text, "score": score,
             "category": category, "kill_count": kill_count,
-            "accepted": score >= minimum,
+            "accepted": accepted,
+            "suppression_reason": "downed_without_kill_confirmation" if category == "enemy_downed" else None,
         })
-        if score < minimum:
+        if not accepted:
             continue
         picks.append(Pick(
             source, frame.id, frame.seconds, category, score,
@@ -515,17 +550,17 @@ def validate(data: dict[str, Any], frames: list[Frame], source: Path, duration: 
             continue
         if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 240:
             continue
-        # The vision model sometimes incorrectly interprets ENEMY DOWNED as
-        # a confirmed elimination. Keep it as a down unless the returned
-        # visible evidence contains an explicit kill/elimination indicator.
+        # Derrubes isolados são registados no OCR, mas não entram na montagem.
+        if category == "enemy_downed":
+            continue
+        frame_text = lookup[fid].ocr_text or ""
+        combined_evidence = " ".join((frame_text, reason, evidence))
         if (
-            category in {"elimination", "double_kill", "triple_kill", "squad_wipe"}
-            and DOWNED_EVIDENCE.search(evidence)
-            and not CONFIRMED_KILL_EVIDENCE.search(evidence)
+            category == "victory"
+            and MISSION_COMPLETE.search(combined_evidence)
+            and not re.search(r"\bVICTORY\b|\bWARZONE\s+WIN\b", frame_text, re.IGNORECASE)
         ):
-            category = "enemy_downed"
-            score = min(score, 3)
-            reason = "Derrube observado; eliminação não confirmada."
+            continue
         seen.add(fid)
         f = lookup[fid]
         start, end = max(0.0, f.seconds - before), min(duration, f.seconds + after)
@@ -533,6 +568,133 @@ def validate(data: dict[str, Any], frames: list[Frame], source: Path, duration: 
             result.append(Pick(source, fid, f.seconds, category, score, reason.strip(),
                                evidence.strip(), round(start, 3), round(end, 3), audio))
     return result
+
+def parse_event_time(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone().replace(tzinfo=None)
+        return parsed
+    except ValueError:
+        return None
+
+
+def parse_backtrack_time(path: Path) -> datetime | None:
+    match = re.search(
+        r"Backtrack\\s+(\\d{4}-\\d{2}-\\d{2})\\s+(\\d{2}-\\d{2}-\\d{2})",
+        path.name, re.IGNORECASE,
+    )
+    if not match:
+        return None
+    try:
+        return datetime.strptime(
+            f"{match.group(1)} {match.group(2)}", "%Y-%m-%d %H-%M-%S"
+        )
+    except ValueError:
+        return None
+
+
+def load_event_groups(events_jsonl: Path) -> list[dict[str, Any]]:
+    """Read only Aitum save-request records and use each batch's latest event time."""
+    groups: list[dict[str, Any]] = []
+    seen: set[tuple[tuple[str, ...], str]] = set()
+    with events_jsonl.expanduser().open("r", encoding="utf-8-sig") as stream:
+        for line in stream:
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(record, dict) or record.get("clip_save_requested") is not True:
+                continue
+            details = record.get("event_details")
+            details = details if isinstance(details, list) else []
+            event_times = [
+                parsed for detail in details if isinstance(detail, dict)
+                if (parsed := parse_event_time(detail.get("observed_at"))) is not None
+            ]
+            if not event_times:
+                observed = parse_event_time(record.get("observed_at"))
+                if observed is not None:
+                    event_times = [observed]
+            if not event_times:
+                continue
+            ids = record.get("event_ids")
+            if not isinstance(ids, list):
+                ids = [record.get("event_id")] if record.get("event_id") else []
+            event_ids = tuple(sorted(str(item) for item in ids if item))
+            observed_at = max(event_times)
+            key = (event_ids, observed_at.isoformat())
+            if key in seen:
+                continue
+            seen.add(key)
+            groups.append({
+                "event_ids": list(event_ids),
+                "observed_at": observed_at.isoformat(),
+                "event_time": observed_at,
+            })
+    return groups
+
+
+def match_backtracks_to_events(
+    files: list[Path], events_jsonl: Path | None,
+    minimum_delay: float = 5.0, maximum_delay: float = 25.0,
+    expected_delay: float = 14.0,
+) -> dict[str, dict[str, Any]]:
+    """One-to-one timestamp association; refuses outliers instead of guessing."""
+    if events_jsonl is None or not events_jsonl.is_file():
+        return {}
+    groups = load_event_groups(events_jsonl)
+    candidates: list[tuple[float, float, str, int]] = []
+    for path in files:
+        file_time = parse_backtrack_time(path)
+        if file_time is None:
+            continue
+        for index, group in enumerate(groups):
+            delay = (file_time - group["event_time"]).total_seconds()
+            if minimum_delay <= delay <= maximum_delay:
+                candidates.append((abs(delay - expected_delay), delay, path.name, index))
+    candidates.sort()
+    matched_files: set[str] = set()
+    matched_groups: set[int] = set()
+    result: dict[str, dict[str, Any]] = {}
+    for deviation, delay, filename, index in candidates:
+        if filename in matched_files or index in matched_groups:
+            continue
+        group = groups[index]
+        confidence = max(0.0, min(1.0, 1.0 - deviation / max(expected_delay, 1.0)))
+        result[filename] = {
+            "event_ids": group["event_ids"],
+            "observed_at": group["observed_at"],
+            "delay_seconds": round(delay, 3),
+            "confidence": round(confidence, 3),
+        }
+        matched_files.add(filename)
+        matched_groups.add(index)
+    return result
+
+
+def select_anchor_frames(
+    frames: list[Frame], anchor_seconds: float, count: int = 4,
+) -> list[Frame]:
+    """Select four distinct samples spanning the event instead of scanning the full MP4."""
+    if not frames:
+        return []
+    count = max(1, min(int(count), len(frames)))
+    offsets = [-3.0, -1.0, 1.0, 3.0]
+    targets = [anchor_seconds + offsets[i] for i in range(count)]
+    chosen: list[Frame] = []
+    used: set[str] = set()
+    for target in targets:
+        frame = min(
+            (item for item in frames if item.id not in used),
+            key=lambda item: abs(item.seconds - target),
+        )
+        chosen.append(frame)
+        used.add(frame.id)
+    return sorted(chosen, key=lambda item: item.seconds)
+
 
 def merge_overlaps(items: list[Pick]) -> list[Pick]:
     grouped: dict[Path, list[Pick]] = {}
@@ -594,7 +756,7 @@ def analyze(
     input_dir: Path, output_dir: Path, model: str, interval: float, before: float,
     after: float, minimum: int, maximum: int, timeout: int,
     names: list[str] | None = None, qwen_every: float = 2.0,
-    gameplay_region: str = "bottom-half",
+    gameplay_region: str = "bottom-half", events_jsonl: Path | None = None,
 ) -> dict[str, Any]:
     ffmpeg, ffprobe = tools()
     model = check_model(model, timeout)
@@ -613,6 +775,7 @@ def analyze(
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     run_dir = output_dir / f"analysis-{stamp}"
     run_dir.mkdir()
+    event_matches = match_backtracks_to_events(files, events_jsonl) if events_jsonl else {}
     all_picks: list[Pick] = []
     video_reports: list[dict[str, Any]] = []
     ocr = WindowsOCR(timeout=min(timeout, 60))
@@ -627,6 +790,17 @@ def analyze(
                 ffmpeg, source, metadata["duration"], interval,
                 video_dir / "frames", gameplay_region,
             )
+            anchor = event_matches.get(source.name)
+            anchor_report: dict[str, Any] = {"matched": False}
+            if anchor:
+                anchor_seconds = max(0.0, min(metadata["duration"] - 0.05,
+                                              metadata["duration"] - anchor["delay_seconds"]))
+                frames = select_anchor_frames(frames, anchor_seconds, count=4)
+                anchor_report = {
+                    "matched": True, **anchor,
+                    "anchor_seconds": round(anchor_seconds, 3),
+                    "frames_sent_to_qwen": [frame.id for frame in frames],
+                }
             print(
                 f"[{number}/{len(files)}] {source.name}: {metadata['duration']:.1f}s, "
                 f"{len(frames)} amostras OCR",
@@ -638,7 +812,12 @@ def analyze(
                 frames, source, metadata["duration"], before, after,
                 bool(metadata["audio"]), minimum,
             )
-            qwen_frames = select_qwen_frames(frames, interval, qwen_every)
+            if anchor:
+                # Four frames, evenly distributed around the event, fit one 2x2 sheet.
+                qwen_frames = frames
+            else:
+                gameplay_frames = [frame for frame in frames if not is_menu_or_map_screen(frame.ocr_text)]
+                qwen_frames = select_qwen_frames(gameplay_frames, interval, qwen_every)
             sheets = make_sheets(qwen_frames, video_dir / "sheets", gameplay_region)
             picks = list(hud_picks)
             sheet_reports = []
@@ -700,6 +879,7 @@ def analyze(
                 "file": str(source), "metadata": metadata,
                 "samples": len(frames), "qwen_samples": len(qwen_frames),
                 "ocr_engine": ocr.language,
+                "event_anchor": anchor_report,
                 "ocr_samples": ocr_samples,
                 "ocr_detections": detections,
                 "sheets": sheet_reports,
@@ -726,6 +906,7 @@ def analyze(
         "ocr_engine": "Windows OCR (local)",
         "policy": "Windows OCR e Ollama locais; sem cloud/fallback/downloads; originais só de leitura.",
         "input_dir": str(input_dir), "output_dir": str(output_dir),
+        "events_jsonl": str(events_jsonl.expanduser().resolve()) if events_jsonl else None,
         "settings": {
             "interval_seconds": interval, "qwen_interval_seconds": qwen_every,
             "gameplay_region": gameplay_region,
@@ -758,6 +939,10 @@ def main() -> int:
     parser.add_argument("--maximum-highlights", type=int, default=10)
     parser.add_argument("--timeout", type=int, default=240)
     parser.add_argument("--file", action="append")
+    parser.add_argument(
+        "--events-jsonl", type=Path,
+        help="events.jsonl da sessão Observer correspondente; centra cada Backtrack no evento que o originou."
+    )
     args = parser.parse_args()
     if not 0.5 <= args.interval <= 5 or args.before < 0 or args.after < 0 or args.before + args.after < 2:
         parser.error("Intervalo OCR 0.5–5s; before/after não negativos e total >=2s.")
@@ -775,6 +960,7 @@ def main() -> int:
             args.input_dir, args.output_dir, args.model, args.interval,
             args.before, args.after, args.minimum_score, args.maximum_highlights,
             args.timeout, args.file, args.qwen_every_seconds, args.gameplay_region,
+            args.events_jsonl,
         )
         print(json.dumps({
             "model": report["model"], "ocr_engine": report["ocr_engine"],
