@@ -4,7 +4,8 @@ from pathlib import Path
 from auto_highlights import (
     Frame, Pick, build_hud_picks, build_video_filter, detect_hud_signals,
     DEFAULT_AFTER_SECONDS, compact_retry_schema, detected_kill_count,
-    hud_focus_box, merge_overlaps,
+    hud_focus_box, merge_overlaps, is_menu_or_map_screen,
+    match_backtracks_to_events, select_anchor_frames,
     select_qwen_frames, validate,
 )
 
@@ -60,10 +61,11 @@ class AutoHighlightsTests(unittest.TestCase):
         picks, detections = build_hud_picks(
             [frame], self.source, 58.0, 6.0, 6.0, True
         )
-        self.assertEqual(len(picks), 1)
-        self.assertEqual(picks[0].category, "enemy_downed")
-        self.assertEqual(picks[0].score, 3)
+        self.assertEqual(picks, [])
+        self.assertEqual(detections[0]["category"], "enemy_downed")
         self.assertEqual(detections[0]["signals"], ["enemy_downed"])
+        self.assertFalse(detections[0]["accepted"])
+        self.assertEqual(detections[0]["suppression_reason"], "downed_without_kill_confirmation")
 
     def test_hud_ocr_builds_confirmed_elimination_candidate(self):
         frame = Frame("F0005", 33.0, Path("f5.jpg"), "HEADSHOT ELIMINATION")
@@ -157,17 +159,13 @@ class AutoHighlightsTests(unittest.TestCase):
         self.assertEqual(picks[0].end, 56.768)
         self.assertEqual(detections[0]["kill_count"], 4)
 
-    def test_qwen_cannot_promote_enemy_downed_to_confirmed_elimination(self):
+    def test_qwen_down_only_is_not_selected_as_a_highlight(self):
         data = {"highlights": [{
-            "frame_id": "F0002", "category": "elimination", "score": 5,
-            "reason": "ENEMY DOWNED indica uma eliminação confirmada.",
-            "visible_evidence": "ENEMY DOWNED, 50 XP, HUD de eliminação."
+            "frame_id": "F0002", "category": "enemy_downed", "score": 5,
+            "reason": "Inimigo derrubado.",
+            "visible_evidence": "ENEMY DOWNED, 50 XP."
         }]}
-        picks = validate(data, self.frames, self.source, 58, 6, 14, 3, True)
-        self.assertEqual(len(picks), 1)
-        self.assertEqual(picks[0].category, "enemy_downed")
-        self.assertEqual(picks[0].score, 3)
-        self.assertEqual(picks[0].reason, "Derrube observado; eliminação não confirmada.")
+        self.assertEqual(validate(data, self.frames, self.source, 58, 6, 14, 3, True), [])
 
     def test_explicit_ordinal_kill_is_kept_as_confirmed_elimination(self):
         data = {"highlights": [{
@@ -178,6 +176,61 @@ class AutoHighlightsTests(unittest.TestCase):
         picks = validate(data, self.frames, self.source, 58, 6, 14, 3, True)
         self.assertEqual(len(picks), 1)
         self.assertEqual(picks[0].category, "elimination")
+
+    def test_map_scoreboard_text_is_suppressed_by_hud_detector(self):
+        text = "MATCH STATUS SCOREBOARD GULAG TIMER CIRCLE TIMER LEGEND Squad Ping Eliminated"
+        self.assertTrue(is_menu_or_map_screen(text))
+        self.assertEqual(detect_hud_signals(text), [])
+        self.assertNotIn("elimination", detect_hud_signals("SQUAD Eliminated"))
+
+    def test_most_wanted_complete_is_not_a_match_victory(self):
+        frame = Frame("F0002", 2.0, Path("f2.jpg"), "MOST WANTED COMPLETE! 3200 XP")
+        data = {"highlights": [{
+            "frame_id": "F0002", "category": "victory", "score": 5,
+            "reason": "Vitória da partida.",
+            "visible_evidence": "MOST WANTED COMPLETE! 3200 XP."
+        }]}
+        self.assertEqual(validate(data, [frame], self.source, 58, 6, 4, 3, True), [])
+
+    def test_explicit_warzone_victory_remains_eligible(self):
+        frame = Frame("F0002", 2.0, Path("f2.jpg"), "WARZONE VICTORY")
+        data = {"highlights": [{
+            "frame_id": "F0002", "category": "victory", "score": 5,
+            "reason": "Vitória da partida.",
+            "visible_evidence": "WARZONE VICTORY."
+        }]}
+        self.assertEqual(len(validate(data, [frame], self.source, 58, 6, 4, 3, True)), 1)
+
+    def test_backtracks_are_matched_one_to_one_to_recent_event_groups(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            events = root / "events.jsonl"
+            records = [
+                {"clip_save_requested": True, "event_ids": ["EVT-1"], "event_details": [
+                    {"observed_at": "2026-12-08T15:41:02"}]},
+                {"clip_save_requested": True, "event_ids": ["EVT-2"], "event_details": [
+                    {"observed_at": "2026-12-08T15:41:54"}]},
+                {"clip_save_requested": True, "event_ids": ["EVT-OUTLIER"], "event_details": [
+                    {"observed_at": "2026-12-08T15:42:11"}]},
+            ]
+            events.write_text("\n".join(json.dumps(item) for item in records), encoding="utf-8")
+            files = [
+                root / "Backtrack 2026-12-08 15-41-16.mp4",
+                root / "Backtrack 2026-12-08 15-42-10.mp4",
+                root / "Backtrack 2026-12-08 15-42-50.mp4",
+            ]
+            matches = match_backtracks_to_events(files, events)
+        self.assertEqual(set(matches), {files[0].name, files[1].name})
+        self.assertEqual(matches[files[0].name]["event_ids"], ["EVT-1"])
+        self.assertEqual(matches[files[1].name]["event_ids"], ["EVT-2"])
+        self.assertGreaterEqual(matches[files[0].name]["confidence"], 0.7)
+
+    def test_anchor_sampling_selects_four_frames_around_event(self):
+        frames = [Frame(f"F{i:04d}", float(i), Path(f"f{i}.jpg")) for i in range(11)]
+        selected = select_anchor_frames(frames, 5.0, count=4)
+        self.assertEqual([frame.seconds for frame in selected], [2.0, 4.0, 6.0, 8.0])
 
     def test_compact_qwen_retry_schema_reduces_output_size(self):
         schema = compact_retry_schema()
