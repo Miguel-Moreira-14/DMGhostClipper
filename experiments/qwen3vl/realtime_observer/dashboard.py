@@ -24,14 +24,17 @@ OBSERVER = HERE / "observer.py"
 PYTHON = HERE / ".venv" / "Scripts" / "python.exe"
 CONFIG = Path(os.environ.get("APPDATA", str(Path.home()))) / "DMGhostClipperObserver" / "config.json"
 
-BG = "#09111F"
-PANEL = "#121E30"
-PANEL_ALT = "#18273C"
-TEXT = "#F2F6FC"
-MUTED = "#91A3B9"
-GREEN = "#21D07A"
-RED = "#FF5263"
-AMBER = "#F6B94A"
+BG = "#05070B"
+SIDEBAR = "#080B12"
+PANEL = "#0C111A"
+PANEL_ALT = "#111925"
+BORDER = "#263244"
+TEXT = "#F4F6FA"
+MUTED = "#8996A8"
+GREEN = "#58F56B"
+RED = "#FF263D"
+RED_DARK = "#641421"
+AMBER = "#F5B942"
 
 CATEGORY_STYLE = {
     "enemy_downed": ("DOWN  |  INIMIGO DERRUBADO", "#3A2B17", "#F5B942"),
@@ -126,8 +129,8 @@ class ObserverDashboard:
         self.root.withdraw()
         self.root.title("DMGhostPT | Observer Control")
         self.root.configure(bg=BG)
-        self.root.geometry("1120x820")
-        self.root.minsize(940, 700)
+        self.root.geometry("1480x900")
+        self.root.minsize(1120, 760)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
         self.messages: queue.Queue = queue.Queue()
@@ -150,6 +153,18 @@ class ObserverDashboard:
         self.timer_waiting_for_finish = False
         self.last_log = tk.StringVar(value="À espera de ligação ao OBS.")
         self.status_widgets: dict[str, tuple[tk.Label, tk.Label, tk.Label]] = {}
+        self.detection_counts = {
+            "kills": 0, "double_kills": 0, "triple_kills": 0,
+            "squad_wipes": 0, "intense": 0,
+        }
+        self.detection_count_labels: dict[str, tk.Label] = {}
+        self.detection_bars: dict[str, tuple[tk.Canvas, int]] = {}
+        self.stat_labels: dict[str, tk.Label] = {}
+        self.event_counter = 0
+        self.recording_mode = "backtrack"
+        self.mode_buttons: dict[str, tk.Button] = {}
+        self.mode_caption: tk.Label | None = None
+        self.center_status: tk.Label | None = None
 
         self._build_dashboard()
         self._show_password_dialog()
@@ -168,25 +183,58 @@ class ObserverDashboard:
         )
 
     def _build_dashboard(self) -> None:
-        outer = tk.Frame(self.root, bg=BG, padx=24, pady=20)
-        outer.pack(fill="both", expand=True)
+        root_shell = tk.Frame(self.root, bg=BG)
+        root_shell.pack(fill="both", expand=True)
 
-        header = tk.Frame(outer, bg=BG)
-        header.pack(fill="x", pady=(0, 18))
-        left = tk.Frame(header, bg=BG)
-        left.pack(side="left", fill="x", expand=True)
-        self._label(left, "DMGHOST  |  OBSERVER", 22, TEXT, "bold").pack(anchor="w")
-        self._label(left, "THE HUNTER  •  WARZONE LIVE MONITOR", 9, MUTED, "bold").pack(anchor="w", pady=(3, 0))
-        self.source_caption = self._label(left, "FONTE OBS: —", 8, MUTED)
-        self.source_caption.pack(anchor="w", pady=(5, 0))
+        # Left rail: restrained branding and current module.
+        sidebar = tk.Frame(root_shell, bg=SIDEBAR, width=194, padx=17, pady=22)
+        sidebar.pack(side="left", fill="y")
+        sidebar.pack_propagate(False)
+
+        brand = tk.Frame(sidebar, bg=SIDEBAR)
+        brand.pack(fill="x", pady=(2, 28))
+        self._label(brand, "DMGHOST", 19, TEXT, "bold", bg=SIDEBAR).pack(anchor="w")
+        self._label(brand, "PT  /  CLIPPER", 11, RED, "bold", bg=SIDEBAR).pack(anchor="w", pady=(0, 5))
+        self._label(brand, "THE HUNTER", 8, MUTED, "bold", bg=SIDEBAR).pack(anchor="w")
+        accent = tk.Frame(sidebar, bg=RED, height=2)
+        accent.pack(fill="x", pady=(0, 22))
+
+        self._label(sidebar, "MÓDULOS", 8, MUTED, "bold", bg=SIDEBAR).pack(anchor="w", pady=(0, 10))
+        nav = tk.Frame(sidebar, bg=SIDEBAR)
+        nav.pack(fill="x")
+        active = tk.Frame(nav, bg="#351019", highlightthickness=1, highlightbackground=RED, padx=10, pady=11)
+        active.pack(fill="x", pady=(0, 7))
+        self._label(active, "⌂   DASHBOARD", 10, TEXT, "bold", bg="#351019").pack(anchor="w")
+        for label in ("◎   MONITORIZAÇÃO", "▣   EVENTOS", "◈   ANÁLISE LOCAL"):
+            item = tk.Frame(nav, bg=SIDEBAR, padx=10, pady=10)
+            item.pack(fill="x")
+            self._label(item, label, 9, MUTED, "bold", bg=SIDEBAR).pack(anchor="w")
+
+        spacer = tk.Frame(sidebar, bg=SIDEBAR)
+        spacer.pack(fill="both", expand=True)
+        self._label(sidebar, "DMGHOST CLIPPER", 8, MUTED, "bold", bg=SIDEBAR).pack(anchor="w")
+        self._label(sidebar, "OBSERVER  •  LOCAL AI", 7, RED, "bold", bg=SIDEBAR).pack(anchor="w", pady=(4, 0))
+
+        content = tk.Frame(root_shell, bg=BG, padx=22, pady=18)
+        content.pack(side="left", fill="both", expand=True)
+
+        header = tk.Frame(content, bg=BG)
+        header.pack(fill="x", pady=(0, 16))
+        head_left = tk.Frame(header, bg=BG)
+        head_left.pack(side="left", fill="x", expand=True)
+        self._label(head_left, "O B S E R V E R", 21, TEXT, "bold", bg=BG).pack(anchor="w")
+        self._label(
+            head_left, "MONITORIZAÇÃO  •  DETEÇÃO  •  CLIPES AUTOMÁTICOS",
+            8, MUTED, "bold", bg=BG
+        ).pack(anchor="w", pady=(4, 0))
 
         self.stop_button = tk.Button(
             header,
             text="PARAR OBSERVER",
             command=self.stop_observer,
-            bg="#49202A",
-            fg="#FFE8EC",
-            activebackground="#642A37",
+            bg=RED_DARK,
+            fg="#FFE9EC",
+            activebackground=RED,
             activeforeground="white",
             relief="flat",
             bd=0,
@@ -198,55 +246,183 @@ class ObserverDashboard:
         )
         self.stop_button.pack(side="right", padx=(10, 0))
 
-        status_row = tk.Frame(outer, bg=BG)
-        status_row.pack(fill="x", pady=(0, 15))
-        for index, (key, title, subtitle) in enumerate((
-            ("observer", "OBSERVER", "Processo de análise"),
+        self.source_caption = self._label(header, "FONTE OBS: —", 8, MUTED, bg=BG)
+        self.source_caption.pack(side="right", padx=(0, 16), pady=(16, 0))
+
+        # Top status strip.
+        status_row = tk.Frame(content, bg=BG)
+        status_row.pack(fill="x", pady=(0, 14))
+        status_specs = (
+            ("observer", "OBSERVER", "Motor de análise"),
             ("backtrack", "BACKTRACK", "Buffer Aitum"),
-            ("recording", "GRAVAÇÃO", "Canvas vertical Aitum"),
-            ("clips", "CLIPS", "Pedidos aceites"),
-        )):
+            ("recording", "GRAVAÇÃO", "Canvas vertical"),
+            ("clips", "CLIPES", "Pedidos aceites"),
+        )
+        for index, (key, title, subtitle) in enumerate(status_specs):
             status_row.grid_columnconfigure(index, weight=1, uniform="status")
-            card = tk.Frame(status_row, bg=PANEL, padx=16, pady=14, highlightthickness=1, highlightbackground="#22334A")
+            card = tk.Frame(
+                status_row, bg=PANEL, padx=14, pady=12,
+                highlightthickness=1, highlightbackground=BORDER,
+            )
             card.grid(row=0, column=index, sticky="nsew", padx=(0 if index == 0 else 8, 0))
-            self._label(card, title, 9, MUTED, "bold").pack(anchor="w")
+            self._label(card, title, 8, MUTED, "bold", bg=PANEL).pack(anchor="w")
             value = tk.Frame(card, bg=PANEL)
-            value.pack(fill="x", pady=(8, 2))
+            value.pack(fill="x", pady=(7, 2))
             if key == "clips":
-                main = self._label(value, "0", 25, TEXT, "bold")
+                main = self._label(value, "0", 22, TEXT, "bold", bg=PANEL)
                 main.pack(side="left")
-                dot = self._label(value, "●", 15, MUTED, "bold")
+                dot = self._label(value, "●", 12, MUTED, "bold", bg=PANEL)
                 dot.pack(side="right", pady=(5, 0))
-                detail = self._label(card, subtitle, 8, MUTED)
+                detail = self._label(card, subtitle, 8, MUTED, bg=PANEL)
             else:
-                dot = self._label(value, "●", 16, "#64748B", "bold")
+                dot = self._label(value, "●", 13, "#596579", "bold", bg=PANEL)
                 dot.pack(side="left", padx=(0, 8))
-                main = self._label(value, "A AGUARDAR", 14, MUTED, "bold")
+                main = self._label(value, "A AGUARDAR", 12, MUTED, "bold", bg=PANEL)
                 main.pack(side="left")
-                detail = self._label(card, subtitle, 8, MUTED)
+                detail = self._label(card, subtitle, 8, MUTED, bg=PANEL)
             detail.pack(anchor="w", pady=(3, 0))
             self.status_widgets[key] = (dot, main, detail)
 
-        timer_card = tk.Frame(outer, bg=PANEL_ALT, padx=20, pady=16, highlightthickness=1, highlightbackground="#2D4563")
-        timer_card.pack(fill="x", pady=(0, 16))
-        timer_top = tk.Frame(timer_card, bg=PANEL_ALT)
+        # Main work area: detection, Observer core, recent events.
+        middle = tk.Frame(content, bg=BG)
+        middle.pack(fill="both", expand=True)
+
+        detection = tk.Frame(
+            middle, bg=PANEL, width=250, padx=15, pady=14,
+            highlightthickness=1, highlightbackground=BORDER,
+        )
+        detection.pack(side="left", fill="y", padx=(0, 10))
+        detection.pack_propagate(False)
+        self._label(detection, "⌖  DETEÇÃO EM TEMPO REAL", 10, TEXT, "bold", bg=PANEL).pack(anchor="w")
+        tk.Frame(detection, bg=RED, height=2).pack(fill="x", pady=(10, 14))
+
+        detection_specs = (
+            ("kills", "Kills"),
+            ("double_kills", "Double Kills"),
+            ("triple_kills", "Triple Kills"),
+            ("squad_wipes", "Squad Wipes"),
+            ("intense", "Ação intensa"),
+        )
+        for key, label in detection_specs:
+            row = tk.Frame(detection, bg=PANEL)
+            row.pack(fill="x", pady=(0, 15))
+            top = tk.Frame(row, bg=PANEL)
+            top.pack(fill="x")
+            self._label(top, label, 9, TEXT, "bold", bg=PANEL).pack(side="left")
+            count = self._label(top, "0", 10, TEXT, "bold", bg=PANEL)
+            count.pack(side="right")
+            self.detection_count_labels[key] = count
+            bar = tk.Canvas(row, height=7, bg="#202936", highlightthickness=0, bd=0)
+            bar.pack(fill="x", pady=(6, 0))
+            rect = bar.create_rectangle(0, 0, 0, 7, fill=GREEN, outline="")
+            self.detection_bars[key] = (bar, rect)
+
+        detection_note = self._label(
+            detection,
+            "Os indicadores são contagens desta sessão do Observer.",
+            8, MUTED, bg=PANEL, wraplength=210, justify="left",
+        )
+        detection_note.pack(anchor="w", side="bottom", pady=(12, 0))
+
+        center = tk.Frame(
+            middle, bg=PANEL, padx=16, pady=12,
+            highlightthickness=1, highlightbackground=BORDER,
+        )
+        center.pack(side="left", fill="both", expand=True, padx=(0, 10))
+        self._label(center, "NÚCLEO DE MONITORIZAÇÃO", 9, MUTED, "bold", bg=PANEL).pack(anchor="n")
+
+        orb = tk.Canvas(center, height=245, bg=PANEL, highlightthickness=0, bd=0)
+        orb.pack(fill="x", pady=(4, 0))
+        orb.update_idletasks()
+        orb_width = max(300, orb.winfo_width())
+        cx, cy = orb_width // 2, 119
+        for radius, color, width in (
+            (94, "#4D1722", 2), (84, RED, 3), (72, "#8E1B2B", 1),
+            (58, "#44202A", 2), (43, "#263244", 1),
+        ):
+            orb.create_oval(cx-radius, cy-radius, cx+radius, cy+radius, outline=color, width=width)
+        for angle in range(0, 360, 15):
+            import math
+            radians = math.radians(angle)
+            x1, y1 = cx + 99 * math.cos(radians), cy + 99 * math.sin(radians)
+            x2, y2 = cx + (108 if angle % 45 == 0 else 103) * math.cos(radians), cy + (108 if angle % 45 == 0 else 103) * math.sin(radians)
+            orb.create_line(x1, y1, x2, y2, fill=RED if angle % 45 == 0 else "#79303D", width=2 if angle % 45 == 0 else 1)
+        orb.create_text(cx, cy-12, text="☠", fill=TEXT, font=("Segoe UI Symbol", 39, "bold"))
+        orb.create_text(cx, cy+42, text="OBSERVER", fill=TEXT, font=("Segoe UI", 17, "bold"))
+        self.center_status = tk.Label(
+            orb, text="À AGUARDAR", bg=PANEL, fg=AMBER,
+            font=("Segoe UI", 12, "bold"),
+        )
+        orb.create_window(cx, cy+70, window=self.center_status)
+
+        # Recording selection is visible here. Backtrack is active in this version;
+        # full-match recording is shown transparently as the next integration.
+        mode_box = tk.Frame(center, bg=PANEL_ALT, padx=12, pady=10, highlightthickness=1, highlightbackground="#39465A")
+        mode_box.pack(fill="x", pady=(0, 10))
+        self._label(mode_box, "MODO DE GRAVAÇÃO", 8, MUTED, "bold", bg=PANEL_ALT).pack(anchor="w")
+        mode_row = tk.Frame(mode_box, bg=PANEL_ALT)
+        mode_row.pack(fill="x", pady=(8, 5))
+        backtrack_mode = tk.Frame(mode_row, bg="#351019", highlightthickness=1, highlightbackground=RED, padx=10, pady=8)
+        backtrack_mode.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self.mode_buttons["backtrack"] = tk.Button(
+            backtrack_mode, text="●  BACKTRACK  |  ATIVO",
+            command=lambda: self._select_recording_mode("backtrack"),
+            bg="#351019", fg=TEXT, activebackground="#4A1420",
+            activeforeground="white", relief="flat", bd=0,
+            font=("Segoe UI", 9, "bold"), cursor="hand2",
+        )
+        self.mode_buttons["backtrack"].pack(fill="x")
+        full_mode = tk.Frame(mode_row, bg="#171D27", highlightthickness=1, highlightbackground="#344052", padx=10, pady=8)
+        full_mode.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        self.mode_buttons["full"] = tk.Button(
+            full_mode, text="◷  JOGO COMPLETO",
+            command=lambda: self._select_recording_mode("full"),
+            bg="#171D27", fg=MUTED, activebackground="#202A38",
+            activeforeground=TEXT, relief="flat", bd=0,
+            font=("Segoe UI", 9, "bold"), cursor="hand2",
+        )
+        self.mode_buttons["full"].pack(fill="x")
+        self.mode_caption = self._label(
+            mode_box,
+            "Backtrack está operacional. Jogo completo será ativado na integração do detetor de partidas.",
+            8, MUTED, bg=PANEL_ALT, wraplength=500, justify="left",
+        )
+        self.mode_caption.pack(anchor="w", pady=(4, 0))
+
+        timer_card = tk.Frame(
+            center, bg="#161D29", padx=13, pady=10,
+            highlightthickness=1, highlightbackground="#39465A",
+        )
+        timer_card.pack(fill="x")
+        timer_top = tk.Frame(timer_card, bg="#161D29")
         timer_top.pack(fill="x")
-        timer_left = tk.Frame(timer_top, bg=PANEL_ALT)
+        timer_left = tk.Frame(timer_top, bg="#161D29")
         timer_left.pack(side="left", fill="x", expand=True)
-        self._label(timer_left, "PRÓXIMO CLIP  |  JANELA DE SILÊNCIO", 9, "#AFC5DE", "bold").pack(anchor="w")
-        self.timer_caption = self._label(timer_left, "À espera do primeiro evento", 10, MUTED)
-        self.timer_caption.pack(anchor="w", pady=(5, 0))
-        self.timer_value = self._label(timer_top, "—", 34, TEXT, "bold", bg=PANEL_ALT)
-        self.timer_value.pack(side="right", padx=(12, 4))
-        self._label(timer_card, "Cada novo evento reinicia os 10 segundos. Só é enviado um pedido ao Aitum quando a janela termina.", 8, MUTED, bg=PANEL_ALT).pack(anchor="w", pady=(10, 0))
+        self._label(timer_left, "PRÓXIMO CLIP  /  JANELA DE SILÊNCIO", 8, MUTED, "bold", bg="#161D29").pack(anchor="w")
+        self.timer_caption = self._label(timer_left, "À espera do primeiro evento", 9, TEXT, bg="#161D29")
+        self.timer_caption.pack(anchor="w", pady=(4, 0))
+        self.timer_value = self._label(timer_top, "—", 26, TEXT, "bold", bg="#161D29")
+        self.timer_value.pack(side="right", padx=(10, 2))
+        self._label(
+            timer_card,
+            "Cada novo evento confirmado reinicia a janela antes do pedido único ao Aitum.",
+            7, MUTED, bg="#161D29",
+        ).pack(anchor="w", pady=(7, 0))
 
-        feed_header = tk.Frame(outer, bg=BG)
-        feed_header.pack(fill="x", pady=(0, 8))
-        self._label(feed_header, "EVENTOS DETETADOS", 11, TEXT, "bold").pack(side="left")
-        self.event_total = self._label(feed_header, "0 eventos", 9, MUTED)
+        recent = tk.Frame(
+            middle, bg=PANEL, width=320, padx=12, pady=12,
+            highlightthickness=1, highlightbackground=BORDER,
+        )
+        recent.pack(side="right", fill="y")
+        recent.pack_propagate(False)
+        recent_header = tk.Frame(recent, bg=PANEL)
+        recent_header.pack(fill="x", pady=(0, 8))
+        self._label(recent_header, "◎  EVENTOS RECENTES", 10, TEXT, "bold", bg=PANEL).pack(side="left")
+        self.event_total = self._label(recent_header, "0", 8, MUTED, bg=PANEL)
         self.event_total.pack(side="right")
+        tk.Frame(recent, bg=RED, height=2).pack(fill="x", pady=(0, 8))
 
-        feed_shell = tk.Frame(outer, bg=PANEL, padx=10, pady=10)
+        feed_shell = tk.Frame(recent, bg=PANEL, padx=2, pady=2)
         feed_shell.pack(fill="both", expand=True)
         self.feed_canvas = tk.Canvas(feed_shell, bg=PANEL, highlightthickness=0, bd=0)
         scrollbar = tk.Scrollbar(feed_shell, orient="vertical", command=self.feed_canvas.yview)
@@ -255,15 +431,76 @@ class ObserverDashboard:
         self.feed_canvas.pack(side="left", fill="both", expand=True)
         self.feed_inner = tk.Frame(self.feed_canvas, bg=PANEL)
         self.feed_window = self.feed_canvas.create_window((0, 0), window=self.feed_inner, anchor="nw")
-        self.feed_inner.bind("<Configure>", lambda _event: self.feed_canvas.configure(scrollregion=self.feed_canvas.bbox("all")))
-        self.feed_canvas.bind("<Configure>", lambda event: self.feed_canvas.itemconfigure(self.feed_window, width=event.width))
+        self.feed_inner.bind(
+            "<Configure>",
+            lambda _event: self.feed_canvas.configure(scrollregion=self.feed_canvas.bbox("all")),
+        )
+        self.feed_canvas.bind(
+            "<Configure>",
+            lambda event: self.feed_canvas.itemconfigure(self.feed_window, width=event.width),
+        )
         self.feed_canvas.bind_all("<MouseWheel>", self._mousewheel)
 
-        footer = tk.Frame(outer, bg=BG)
+        # Session statistics strip.
+        stats = tk.Frame(content, bg=BG)
+        stats.pack(fill="x", pady=(12, 0))
+        stat_specs = (
+            ("events", "EVENTOS", "0"),
+            ("kills", "ELIMINAÇÕES", "0"),
+            ("double_kills", "DOUBLE KILLS", "0"),
+            ("clips", "CLIPS SOLICITADOS", "0"),
+        )
+        for index, (key, label, initial) in enumerate(stat_specs):
+            stats.grid_columnconfigure(index, weight=1, uniform="metrics")
+            tile = tk.Frame(stats, bg=PANEL, padx=13, pady=10, highlightthickness=1, highlightbackground=BORDER)
+            tile.grid(row=0, column=index, sticky="nsew", padx=(0 if index == 0 else 8, 0))
+            self._label(tile, label, 8, MUTED, "bold", bg=PANEL).pack(anchor="w")
+            value = self._label(tile, initial, 21, TEXT, "bold", bg=PANEL)
+            value.pack(anchor="w", pady=(3, 0))
+            self.stat_labels[key] = value
+
+        footer = tk.Frame(content, bg=BG)
         footer.pack(fill="x", pady=(12, 0))
-        self._label(footer, "ESTADO", 8, MUTED, "bold").pack(side="left")
-        self.log_label = self._label(footer, "À espera de ligação ao OBS.", 8, MUTED)
-        self.log_label.pack(side="left", padx=(10, 0), fill="x", expand=True)
+        tk.Frame(footer, bg="#1E2938", height=1).pack(fill="x", pady=(0, 8))
+        self._label(footer, "●", 12, GREEN, "bold", bg=BG).pack(side="left")
+        self._label(footer, "OBSERVER LOCAL  •  PROCESSAMENTO OFFLINE", 7, MUTED, "bold", bg=BG).pack(side="left", padx=(6, 18))
+        self.log_label = self._label(footer, "À espera de ligação ao OBS.", 8, MUTED, bg=BG)
+        self.log_label.pack(side="left", fill="x", expand=True)
+
+    def _select_recording_mode(self, mode: str) -> None:
+        if mode == "full":
+            self._set_log(
+                "O modo Jogo completo ainda está em integração; mantém o Backtrack para evitar uma falsa indicação de gravação.",
+                AMBER,
+            )
+            return
+        self.recording_mode = "backtrack"
+        self.mode_buttons["backtrack"].configure(
+            text="●  BACKTRACK  |  ATIVO", bg="#351019", fg=TEXT,
+            activebackground="#4A1420",
+        )
+        self.mode_buttons["full"].configure(
+            text="◷  JOGO COMPLETO", bg="#171D27", fg=MUTED,
+            activebackground="#202A38",
+        )
+        self.mode_caption.configure(
+            text="Backtrack ativo: guarda clips após eventos confirmados. Jogo completo ficará disponível após a integração do detetor de partidas.",
+            fg=MUTED,
+        )
+        self._set_log("Modo Backtrack selecionado.", GREEN)
+
+    def _update_detection_metrics(self) -> None:
+        maximum = max(5, max(self.detection_counts.values(), default=0))
+        for key, value in self.detection_counts.items():
+            label = self.detection_count_labels.get(key)
+            if label is not None:
+                label.configure(text=str(value))
+            bar_info = self.detection_bars.get(key)
+            if bar_info is not None:
+                canvas, item = bar_info
+                width = max(1, canvas.winfo_width())
+                fill = int((width - 1) * min(1.0, value / maximum))
+                canvas.coords(item, 0, 0, fill, 7)
 
     def _mousewheel(self, event) -> None:
         try:
@@ -364,9 +601,9 @@ class ObserverDashboard:
             body,
             text="TESTAR FONTE E INICIAR OBSERVER",
             command=self._submit_password,
-            bg="#176B4B",
+            bg=RED_DARK,
             fg="white",
-            activebackground="#20875F",
+            activebackground=RED,
             activeforeground="white",
             relief="flat",
             bd=0,
@@ -641,6 +878,7 @@ class ObserverDashboard:
                 if payload.get("accepted") is True:
                     self.clip_count += 1
                     self._set_clip_count()
+                    self.stat_labels["clips"].configure(text=str(self.clip_count))
                     self._clear_batch()
                     self._set_log(
                         f"Pedido de clip aceite pelo Aitum ({payload.get('event_count', 1)} evento(s)).",
@@ -665,6 +903,11 @@ class ObserverDashboard:
 
     def _apply_status(self, payload: dict) -> None:
         self._set_status("observer", payload.get("observer") is True, "ONLINE" if payload.get("observer") else "PARADO")
+        if self.center_status is not None:
+            self.center_status.configure(
+                text="ATIVO" if payload.get("observer") is True else "OFFLINE",
+                fg=GREEN if payload.get("observer") is True else RED,
+            )
         if payload.get("aitum_connected") is True:
             self._set_status("backtrack", payload.get("backtrack") is True, "ATIVO" if payload.get("backtrack") else "INATIVO")
             self._set_status("recording", payload.get("recording") is True, "A GRAVAR" if payload.get("recording") else "PARADO")
@@ -722,6 +965,21 @@ class ObserverDashboard:
 
     def _add_event(self, payload: dict) -> None:
         category = str(payload.get("category", "unknown")).lower()
+        self.event_counter += 1
+        self.stat_labels["events"].configure(text=str(self.event_counter))
+        if category in {"elimination", "enemy_killed", "headshot", "headshot_elimination"}:
+            self.detection_counts["kills"] += 1
+        elif category == "double_kill":
+            self.detection_counts["double_kills"] += 1
+        elif category == "triple_kill":
+            self.detection_counts["triple_kills"] += 1
+        elif category == "squad_wipe":
+            self.detection_counts["squad_wipes"] += 1
+        elif category in {"combat_highlight", "other_highlight"}:
+            self.detection_counts["intense"] += 1
+        self.stat_labels["kills"].configure(text=str(self.detection_counts["kills"]))
+        self.stat_labels["double_kills"].configure(text=str(self.detection_counts["double_kills"]))
+        self._update_detection_metrics()
         title, card_bg, accent = CATEGORY_STYLE.get(category, CATEGORY_STYLE["unknown"])
         decision = str(payload.get("decision", "uncertain")).lower()
         if decision == "ignore":
