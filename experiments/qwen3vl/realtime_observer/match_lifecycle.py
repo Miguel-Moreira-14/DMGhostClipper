@@ -25,7 +25,6 @@ ACTIVE_PATTERNS = (
     re.compile(r"\bREDEPLOY(?:MENT)?\b", re.IGNORECASE),
     re.compile(r"\bCONTRACT\s+(?:STARTED|ACCEPTED|COMPLETE)\b", re.IGNORECASE),
     re.compile(r"\bRESURGENCE\s+(?:COUNTDOWN|DISABLED)\b", re.IGNORECASE),
-    re.compile(r"\bSQUAD\s+ELIMINATED\b", re.IGNORECASE),
 )
 
 MENU_MAP_PATTERNS = (
