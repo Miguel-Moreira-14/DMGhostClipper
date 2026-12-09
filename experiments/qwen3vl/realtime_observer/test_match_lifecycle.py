@@ -67,6 +67,45 @@ class MatchLifecycleTests(unittest.TestCase):
             self.assertIsNone(detector.observe("RETURN TO LOBBY"))
         self.assertTrue(detector.in_match)
 
+    def test_warzone_home_menu_is_a_match_end_signal(self):
+        menu = """
+        WARZONE
+        DAILY CHALLENGES
+        Get 5 kills moving COMPLETE
+        ALL CHALLENGES
+        PARTY
+        31 ONLINE
+        View All Friends
+        OPEN ALL SUMMARY
+        """
+        self.assertEqual(match_signal(menu), ("end", "WARZONE MAIN MENU"))
+        detector = MatchLifecycleDetector()
+        detector.force_start()
+        self.assertIsNone(detector.observe(menu))
+        self.assertIsNone(detector.observe(menu))
+        event = detector.observe(menu)
+        self.assertEqual(event.event, "ended")
+        self.assertEqual(event.signal, "WARZONE MAIN MENU")
+        self.assertFalse(detector.in_match)
+
+    def test_waiting_party_in_game_is_not_the_warzone_home_menu(self):
+        text = "WAITING PARTY IN-GAME FOR 4:16 CONNECTING"
+        self.assertEqual(match_signal(text), (None, None))
+        detector = MatchLifecycleDetector()
+        detector.force_start()
+        for _ in range(5):
+            self.assertIsNone(detector.observe(text))
+        self.assertTrue(detector.in_match)
+
+    def test_partial_challenge_menu_without_social_panel_is_not_match_end(self):
+        text = "WARZONE DAILY CHALLENGES ALL CHALLENGES"
+        self.assertEqual(match_signal(text), (None, None))
+        detector = MatchLifecycleDetector()
+        detector.force_start()
+        for _ in range(5):
+            self.assertIsNone(detector.observe(text))
+        self.assertTrue(detector.in_match)
+
     def test_map_and_menu_terms_alone_do_not_start_or_end_a_match(self):
         detector = MatchLifecycleDetector()
         for text in ("MATCH STATUS SCOREBOARD", "LOBBY", "ELIMINATED", ""):
