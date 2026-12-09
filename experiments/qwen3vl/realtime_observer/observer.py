@@ -1230,7 +1230,7 @@ def launch_match_analysis(
 
     threading.Thread(
         target=run,
-        daemon=True,
+        daemon=False,
         name=f"match-analysis-{match_id}",
     ).start()
 
