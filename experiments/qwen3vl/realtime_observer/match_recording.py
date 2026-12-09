@@ -127,6 +127,20 @@ def snapshot_video_files(directory: Path) -> set[str]:
     }
 
 
+def deduplicate_remuxed_recordings(files: list[Path]) -> list[Path]:
+    """Prefer a remuxed MP4 if Aitum/OBS leaves both files with the same base name."""
+    priority = {
+        ".mp4": 0, ".m4v": 1, ".mov": 2, ".mkv": 3, ".ts": 4, ".avi": 5,
+    }
+    selected: dict[tuple[str, str], Path] = {}
+    for path in files:
+        key = (str(path.parent.resolve()).casefold(), path.stem.casefold())
+        current = selected.get(key)
+        if current is None or priority.get(path.suffix.lower(), 99) < priority.get(current.suffix.lower(), 99):
+            selected[key] = path
+    return sorted(selected.values(), key=lambda item: (item.stat().st_mtime_ns, item.name.casefold()))
+
+
 def wait_for_new_recordings(
     directory: Path,
     baseline: set[str],
@@ -170,7 +184,7 @@ def wait_for_new_recordings(
         else:
             stable_count = 0
         if signature and stable_count >= stable_polls:
-            selected = [Path(item[0]) for item in current]
+            selected = deduplicate_remuxed_recordings([Path(item[0]) for item in current])
             break
         last_signature = signature
         time.sleep(max(0.1, float(poll_interval)))
