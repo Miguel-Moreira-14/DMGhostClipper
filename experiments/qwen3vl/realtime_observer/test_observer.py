@@ -197,6 +197,28 @@ class RealtimeObserverTests(unittest.TestCase):
         self.assertEqual(result["decision"], "save_clip")
         self.assertEqual(result["category"], "double_kill")
 
+    def test_ordinal_kill_counter_directly_recommends_elimination_clip(self):
+        signals = detect_hud_signals("470 XP ENEMY DOWNED 4TH KILL")
+        self.assertIn("ordinal_kill", signals)
+        self.assertIn("enemy_downed", signals)
+        result = hud_trigger_result({
+            "signals": signals,
+            "ocr_text": "470 XP ENEMY DOWNED 4TH KILL",
+        })
+        self.assertIsNotNone(result)
+        self.assertEqual(result["decision"], "save_clip")
+        self.assertEqual(result["category"], "elimination")
+
+    def test_one_shot_one_kill_is_a_confirmed_live_hud_signal(self):
+        signals = detect_hud_signals("ONE SHOT, ONE KILL")
+        self.assertIn("one_shot_one_kill", signals)
+        result = hud_trigger_result({
+            "signals": signals,
+            "ocr_text": "ONE SHOT, ONE KILL",
+        })
+        self.assertIsNotNone(result)
+        self.assertEqual(result["category"], "elimination")
+
     def test_headshot_without_explicit_event_still_uses_qwen(self):
         self.assertIsNone(hud_trigger_result({
             "signals": ["headshot"],
