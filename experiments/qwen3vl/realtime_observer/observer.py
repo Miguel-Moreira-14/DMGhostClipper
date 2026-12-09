@@ -40,7 +40,7 @@ EVENT_PATTERNS = {
     "triple_kill": re.compile(r"\bTRIPLE\s+KILL\b", re.IGNORECASE),
     "squad_wipe": re.compile(r"\b(?:SQUAD|TEAM)\s+WIPE(?:D)?\b", re.IGNORECASE),
     "enemy_downed": re.compile(r"\bENEMY\s+DOWN(?:ED)?\b", re.IGNORECASE),
-    "ordinal_kill": re.compile(r"\b[1-9](?:ST|ND|RD|TH)\s+KILL\b", re.IGNORECASE),
+    "ordinal_kill": re.compile(r"\b\d{1,3}\s*(?:ST|ND|RD|TH)\s+KILL\b", re.IGNORECASE),
     "one_shot_one_kill": re.compile(r"\bONE\s+SHOT\s*[,;:]?\s*ONE\s+KILL\b", re.IGNORECASE),
     "headshot": re.compile(r"\bHEADSHOT\b", re.IGNORECASE),
     "victory": re.compile(r"\bVICTORY\b|\bWARZONE\s+WIN\b", re.IGNORECASE),
@@ -853,7 +853,7 @@ def hud_trigger_result(candidate: dict[str, Any]) -> dict[str, Any] | None:
         ("triple_kill", "triple_kill", r"\bTRIPLE\s+KILL\b"),
         ("double_kill", "double_kill", r"\bDOUBLE\s+KILL\b"),
         ("enemy_killed", "elimination", r"\bENEMY\s+KILLED\b"),
-        ("ordinal_kill", "elimination", r"\b[1-9](?:ST|ND|RD|TH)\s+KILL\b"),
+        ("ordinal_kill", "elimination", r"\b\d{1,3}\s*(?:ST|ND|RD|TH)\s+KILL\b"),
         ("one_shot_one_kill", "elimination", r"\bONE\s+SHOT\s*[,;:]?\s*ONE\s+KILL\b"),
         ("elimination", "elimination", r"\bELIMINATION\b"),
     ]
