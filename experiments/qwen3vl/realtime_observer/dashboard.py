@@ -191,6 +191,7 @@ class ObserverDashboard:
         self.mode_buttons: dict[str, tk.Button] = {}
         self.mode_caption: tk.Label | None = None
         self.center_status: tk.Label | None = None
+        self.timer_title: tk.Label | None = None
         self.mode_file: Path | None = None
         self.recording_directory = ""
         self.recording_directory_source = ""
@@ -443,7 +444,11 @@ class ObserverDashboard:
         timer_top.pack(fill="x")
         timer_left = tk.Frame(timer_top, bg="#161D29")
         timer_left.pack(side="left", fill="x", expand=True)
-        self._label(timer_left, "PRÓXIMO CLIP  /  JANELA DE SILÊNCIO", 8, MUTED, "bold", bg="#161D29").pack(anchor="w")
+        self.timer_title = self._label(
+            timer_left, "PRÓXIMO CLIP  /  JANELA DE SILÊNCIO",
+            8, MUTED, "bold", bg="#161D29",
+        )
+        self.timer_title.pack(anchor="w")
         self.timer_caption = self._label(timer_left, "À espera do primeiro evento", 9, TEXT, bg="#161D29")
         self.timer_caption.pack(anchor="w", pady=(4, 0))
         self.timer_value = self._label(timer_top, "—", 26, TEXT, "bold", bg="#161D29")
@@ -599,6 +604,18 @@ class ObserverDashboard:
                 text="Backtrack: mantém o buffer Aitum e guarda clips após eventos confirmados.",
                 fg=MUTED,
             )
+
+        if self.timer_title is not None:
+            if selected == "full":
+                self.timer_title.configure(text="JOGO COMPLETO  /  ESTADO DA PARTIDA")
+                if self.timer_deadline is None:
+                    self.timer_caption.configure(text="À espera de detetar o início da partida")
+                    self.timer_value.configure(text="READY", fg=TEXT)
+            else:
+                self.timer_title.configure(text="PRÓXIMO CLIP  /  JANELA DE SILÊNCIO")
+                if self.timer_deadline is None:
+                    self.timer_caption.configure(text="À espera do primeiro evento")
+                    self.timer_value.configure(text="—", fg=TEXT)
 
     def _select_recording_mode(self, mode: str) -> None:
         if mode not in {"backtrack", "full"}:
@@ -1085,12 +1102,16 @@ class ObserverDashboard:
                     )
                 elif status == "recording":
                     self._set_status("recording", True, "A GRAVAR JOGO")
+                    self.timer_caption.configure(text="Aitum Vertical está a gravar a cena completa.")
+                    self.timer_value.configure(text="REC", fg=GREEN)
                     self._set_log(
                         f"Partida {match_id}: Aitum Vertical está a gravar.",
                         GREEN,
                     )
                 elif status in {"closing", "analysing", "match_ended"}:
                     self._set_status("recording", False, "A FECHAR / ANALISAR")
+                    self.timer_caption.configure(text="A fechar a gravação e a preparar a análise local.")
+                    self.timer_value.configure(text="AI", fg=AMBER)
                     self._set_log(
                         f"Partida terminada {match_id}. A preparar análise local.",
                         AMBER,
@@ -1120,11 +1141,19 @@ class ObserverDashboard:
             elif event == "DASHBOARD_MATCH_ANALYSIS":
                 status = str(payload.get("status") or "")
                 if status == "started":
+                    self.timer_title.configure(text="ANÁLISE IA  /  PARTIDA COMPLETA")
+                    self.timer_caption.configure(text="Windows OCR e Qwen local a procurar os melhores momentos.")
+                    self.timer_value.configure(text="AI", fg=AMBER)
                     self._set_log(
                         f"A analisar partida {payload.get('match_id')} com Windows OCR e Qwen local...",
                         AMBER,
                     )
                 elif status == "completed":
+                    self.timer_title.configure(text="ANÁLISE CONCLUÍDA")
+                    self.timer_caption.configure(
+                        text=f"{len(payload.get('clip_files') or [])} clip(s) individual(is) gerado(s)."
+                    )
+                    self.timer_value.configure(text="OK", fg=GREEN)
                     clip_files = payload.get("clip_files") or []
                     created = len(clip_files)
                     self.clip_count += created
