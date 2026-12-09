@@ -115,10 +115,10 @@ def default_config() -> dict[str, Any]:
         "aitum": {"canvas_width": 1080, "canvas_height": 1920},
         "ollama": {"url": OLLAMA_URL, "model": "qwen3-vl:4b-instruct", "timeout_seconds": 35},
         "capture": {
-            "interval_seconds": 1.0,
-            "image_width": 1280,
-            "image_height": 720,
-            "image_quality": 78,
+            "interval_seconds": 0.5,
+            "image_width": 1600,
+            "image_height": 900,
+            "image_quality": 90,
         },
         "analysis": {
             "candidate_group_gap_seconds": 2.5,
@@ -559,6 +559,29 @@ def write_jsonl(path: Path, item: dict[str, Any]) -> None:
         stream.flush()
 
 
+def log_ocr_debug_sample(
+    run_dir: Path,
+    previous_text: str,
+    observed_at: str,
+    ocr_text: str,
+    signals: list[str],
+    image_size: tuple[int, int],
+    word_boxes: list[dict[str, Any]],
+) -> str:
+    """Log changed, non-empty OCR output to make missed HUD events diagnosable."""
+    normalized = normalize_hud_text(ocr_text)
+    if normalized and normalized != previous_text:
+        write_jsonl(run_dir / "ocr-debug.jsonl", {
+            "observed_at": observed_at,
+            "image_width": int(image_size[0]),
+            "image_height": int(image_size[1]),
+            "ocr_text": ocr_text[:1600],
+            "signals": list(signals),
+            "ocr_word_boxes": word_boxes[:100],
+        })
+    return normalized
+
+
 def image_dimensions(data: bytes) -> tuple[int, int]:
     from io import BytesIO
     with Image.open(BytesIO(data)) as image:
@@ -599,9 +622,9 @@ def capture_ocr(
 ) -> tuple[bytes, str, tuple[int, int], dict[str, Any]]:
     image_data = obs.get_source_screenshot(
         source_name,
-        min(int(capture_config.get("image_width", 1280)), 1280),
-        min(int(capture_config.get("image_height", 720)), 720),
-        min(int(capture_config.get("image_quality", 78)), 78),
+        int(capture_config.get("image_width", 1600)),
+        int(capture_config.get("image_height", 900)),
+        int(capture_config.get("image_quality", 90)),
     )
     try:
         dimensions = image_dimensions(image_data)
@@ -1072,7 +1095,8 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
     scheduled_save: dict[str, Any] | None = None
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="qwen-review")
     frame_history: deque[bytes] = deque(maxlen=3)
-    interval = max(float(config["capture"]["interval_seconds"]), 1.0)
+    interval = max(float(config["capture"]["interval_seconds"]), 0.25)
+    last_debug_ocr_text = ""
     next_tick = time.monotonic()
     stop_reason = "normal"
 
@@ -1183,6 +1207,15 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             frame_history.append(image_data)
             ocr_word_boxes = extract_ocr_words(ocr_result)
             signals = detect_hud_signals(ocr_text)
+            last_debug_ocr_text = log_ocr_debug_sample(
+                run_dir,
+                last_debug_ocr_text,
+                now_utc,
+                ocr_text,
+                signals,
+                image_size,
+                extract_ocr_words(ocr_result),
+            )
             now = time.monotonic()
 
             group_gap = float(config["analysis"]["candidate_group_gap_seconds"])
