@@ -11,7 +11,7 @@ Este módulo é autónomo e não importa a aplicação de produção, não abre 
 3. Analisa localmente o HUD com Windows OCR em inglês.
 4. Captura a imagem para OCR a 1 imagem por segundo, em 1280×720, para reduzir a carga de captura.
 5. O OCR recolhe texto e caixas de posição das palavras. Combinações de `MATCH STATUS`, `SCOREBOARD`, `GULAG TIMER`, `CIRCLE TIMER`, `LEGEND` e `SQUAD PING` identificam o estado de mapa/placar e suprimem os falsos eventos observados nos registos.
-6. Só sinais fortes e explícitos fora de mapa/placar (por exemplo, `ENEMY KILLED`, `ELIMINATION`, `DOUBLE KILL`, `TRIPLE KILL`, `SQUAD WIPE` e `VICTORY`) podem recomendar diretamente um clip. `ELIMINATED` isolado é ambíguo; `ENEMY DOWN/DOWNED` sem confirmação é registado, mas não gera clip.
+6. Só sinais fortes e explícitos fora de mapa/placar (por exemplo, `ENEMY KILLED`, `ELIMINATION`, `2ND/3RD/4TH KILL`, `ONE SHOT, ONE KILL`, `DOUBLE KILL`, `TRIPLE KILL`, `SQUAD WIPE` e `VICTORY`) podem recomendar diretamente um clip. `ELIMINATED` isolado é ambíguo; `ENEMY DOWN/DOWNED` sem confirmação é registado, mas não gera clip.
 7. O Qwen revê candidatos ambíguos. O prompt distingue menus/placares de notificações de jogo e proíbe tratar missões como vitória. Envia no máximo uma imagem reduzida, até 1280×720.
    - O contexto inicial é 4096 tokens. Só é aumentado temporariamente para 8192 se o Ollama devolver explicitamente um erro de limite de contexto.
 8. Regista cada candidato, a decisão, a origem da decisão, a incerteza e o resultado do pedido de gravação em JSONL.
@@ -144,7 +144,7 @@ A análise usa **Windows OCR local + Qwen3-VL local**. O OCR percorre o HUD a ca
 
 Quando o `events.jsonl` do Observer é fornecido, o analisador associa cada Backtrack a um grupo de eventos através do timestamp do nome do MP4 e do último `observed_at` no pedido Aitum. A associação é um-para-um e só é aceite quando a diferença temporal fica no intervalo de 5–25 segundos e a confiança calculada é pelo menos 0,55. Nos registos analisados, a maioria dos pares ficou entre 11–17 segundos; pares fora do intervalo (como o caso com cerca de 39 segundos) não são forçados.
 
-Num Backtrack associado, o ponto provável do evento é estimado por `duração do vídeo - diferença temporal`; o OCR e o Qwen recebem quatro fotogramas distribuídos em torno desse ponto (-3, -1, +1 e +3 segundos). Isto reduz drasticamente a hipótese de o Qwen escolher menus que surgem no início do mesmo vídeo. Se a associação não for suficientemente fiável, o analisador usa a pesquisa geral com amostras espaçadas e exclui fotogramas cujo OCR indique mapa/placar.
+Num Backtrack associado, o ponto provável do evento é estimado por `duração do vídeo - diferença temporal`; o OCR e o Qwen recebem quatro fotogramas em torno desse ponto, incluindo sempre o fotograma mais próximo do instante estimado (0, -1, +1 e -2 segundos). Isto reduz drasticamente a hipótese de o Qwen escolher menus que surgem no início do mesmo vídeo. Se a associação não for suficientemente fiável, o analisador usa a pesquisa geral com amostras espaçadas e exclui fotogramas cujo OCR indique mapa/placar.
 
 `MOST WANTED COMPLETE`, `BOUNTY COMPLETE`, `CONTRACT COMPLETE` e desafios concluídos não são vitórias de partida. Os candidatos próximos são fundidos, e as janelas selecionadas usam por defeito 6 segundos antes e 4 segundos depois do momento escolhido. O resultado é uma montagem vertical H.264/AAC a 1080×1920 e 60 FPS. Os originais são sempre só de leitura.
 
