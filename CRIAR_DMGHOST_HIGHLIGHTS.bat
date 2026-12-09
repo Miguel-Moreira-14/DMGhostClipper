@@ -20,7 +20,7 @@ echo Originais em D:\OBS nao serao alterados.
 echo A analise usa Windows OCR local e Qwen local em Ollama.
 echo.
 set "EVENTS="
-for /f "delims=" %%F in ('powershell.exe -NoProfile -Command "Get-ChildItem -Path (Join-Path $env:USERPROFILE 'Videos\DMGhostClipperObserver') -Filter 'events.jsonl' -File -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName"') do set "EVENTS=%%F"
+for /f "delims=" %%F in ('powershell.exe -NoProfile -Command "Get-ChildItem $env:USERPROFILE\Videos\DMGhostClipperObserver -Filter events.jsonl -File -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName"') do set "EVENTS=%%F"
 if defined EVENTS (
     echo Sessao Observer: "%EVENTS%"
     "%PYTHON%" "%SCRIPT%" --input-dir "D:\OBS" --output-dir "D:\OBS\DMGhostHighlights" --events-jsonl "%EVENTS%"
