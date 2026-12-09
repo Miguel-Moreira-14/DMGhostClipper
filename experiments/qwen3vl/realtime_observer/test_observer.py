@@ -23,6 +23,7 @@ from observer import (
     capture_ocr,
     log_ocr_debug_sample,
     log_full_mode_live_event,
+    set_aitum_backtrack_state,
 )
 
 
@@ -34,6 +35,95 @@ def raw_response(payload, done_reason="stop"):
 
 
 class RealtimeObserverTests(unittest.TestCase):
+    def test_set_aitum_backtrack_state_starts_and_verifies_buffer(self):
+        class FakeAitum:
+            def __init__(self):
+                self.backtrack = False
+                self.started = 0
+                self.stopped = 0
+
+            def get_aitum_status(self, width, height):
+                return {"success": True, "backtrack": self.backtrack}
+
+            def start_aitum_backtrack(self, width, height):
+                self.started += 1
+                self.backtrack = True
+                return {"success": True}
+
+            def stop_aitum_backtrack(self, width, height):
+                self.stopped += 1
+                self.backtrack = False
+                return {"success": True}
+
+        obs = FakeAitum()
+        config = {"aitum": {"canvas_width": 1080, "canvas_height": 1920}}
+        self.assertTrue(set_aitum_backtrack_state(obs, config, True, 0.1, 0.01))
+        self.assertEqual(obs.started, 1)
+        self.assertEqual(obs.stopped, 0)
+
+    def test_set_aitum_backtrack_state_stops_and_verifies_buffer(self):
+        class FakeAitum:
+            def __init__(self):
+                self.backtrack = True
+                self.started = 0
+                self.stopped = 0
+
+            def get_aitum_status(self, width, height):
+                return {"success": True, "backtrack": self.backtrack}
+
+            def start_aitum_backtrack(self, width, height):
+                self.started += 1
+                self.backtrack = True
+                return {"success": True}
+
+            def stop_aitum_backtrack(self, width, height):
+                self.stopped += 1
+                self.backtrack = False
+                return {"success": True}
+
+        obs = FakeAitum()
+        config = {"aitum": {"canvas_width": 1080, "canvas_height": 1920}}
+        self.assertFalse(set_aitum_backtrack_state(obs, config, False, 0.1, 0.01))
+        self.assertEqual(obs.started, 0)
+        self.assertEqual(obs.stopped, 1)
+
+    def test_set_aitum_backtrack_state_does_not_send_duplicate_start(self):
+        class FakeAitum:
+            def __init__(self):
+                self.backtrack = True
+                self.started = 0
+
+            def get_aitum_status(self, width, height):
+                return {"success": True, "backtrack": self.backtrack}
+
+            def start_aitum_backtrack(self, width, height):
+                self.started += 1
+                return {"success": True}
+
+            def stop_aitum_backtrack(self, width, height):
+                return {"success": True}
+
+        obs = FakeAitum()
+        config = {"aitum": {"canvas_width": 1080, "canvas_height": 1920}}
+        self.assertTrue(set_aitum_backtrack_state(obs, config, True, 0.1, 0.01))
+        self.assertEqual(obs.started, 0)
+
+    def test_set_aitum_backtrack_state_fails_when_output_does_not_change(self):
+        class FakeAitum:
+            def get_aitum_status(self, width, height):
+                return {"success": True, "backtrack": False}
+
+            def start_aitum_backtrack(self, width, height):
+                return {"success": True}
+
+            def stop_aitum_backtrack(self, width, height):
+                return {"success": True}
+
+        obs = FakeAitum()
+        config = {"aitum": {"canvas_width": 1080, "canvas_height": 1920}}
+        with self.assertRaisesRegex(RuntimeError, "não confirmou o Backtrack ativo"):
+            set_aitum_backtrack_state(obs, config, True, 0.1, 0.01)
+
     def test_full_match_mode_logs_kill_signal_for_post_match_analysis_without_live_qwen(self):
         import tempfile
         from pathlib import Path
