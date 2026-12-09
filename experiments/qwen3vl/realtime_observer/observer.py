@@ -1590,7 +1590,12 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     "status": "folder_ready",
                     "recording_directory": str(recording_directory),
                 })
-                if recording_mode == "full" and match_detector.in_match and not active_match_recording:
+                if (
+                    recording_mode == "full"
+                    and control.get("mode") == recording_mode
+                    and match_detector.in_match
+                    and not active_match_recording
+                ):
                     begin_detected_match(match_detector.last_signal or "JOGO JÁ EM CURSO", "folder_selected")
 
         requested_mode = control.get("mode")
