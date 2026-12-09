@@ -57,6 +57,33 @@ END_PATTERNS = (
     re.compile(r"\bGAME\s+OVER\b", re.IGNORECASE),
 )
 
+WARZONE_HOME_PATTERNS = {
+    "warzone": re.compile(r"\bWARZONE\b", re.IGNORECASE),
+    "daily_challenges": re.compile(r"\bDAILY\s+CHALLENGES\b", re.IGNORECASE),
+    "all_challenges": re.compile(r"\bALL\s+CHALLENGES\b", re.IGNORECASE),
+    "view_all_friends": re.compile(r"\bVIEW\s+ALL\s+FRIENDS\b", re.IGNORECASE),
+    "online": re.compile(r"\b\d{1,3}\s+ONLINE\b", re.IGNORECASE),
+    "party": re.compile(r"\bPARTY\b", re.IGNORECASE),
+}
+
+
+def is_warzone_home_menu(text: str) -> bool:
+    """Identify the Warzone home menu from its challenge and social panels."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    matches = {
+        name for name, pattern in WARZONE_HOME_PATTERNS.items()
+        if pattern.search(text)
+    }
+    has_challenge_panel = (
+        "daily_challenges" in matches and "all_challenges" in matches
+    )
+    has_social_panel = (
+        "view_all_friends" in matches
+        or ("party" in matches and "online" in matches)
+    )
+    return "warzone" in matches and has_challenge_panel and has_social_panel
+
 
 @dataclass(frozen=True)
 class MatchTransition:
@@ -74,6 +101,8 @@ def match_signal(text: str) -> tuple[str | None, str | None]:
         match = pattern.search(normalized)
         if match:
             return "end", match.group(0).upper()
+    if is_warzone_home_menu(normalized):
+        return "end", "WARZONE MAIN MENU"
     if is_map_or_scoreboard(normalized):
         return None, None
     for pattern in START_PATTERNS:
