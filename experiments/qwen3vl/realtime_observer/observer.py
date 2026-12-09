@@ -1506,7 +1506,38 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
         requested_directory = str(control.get("recording_directory") or "").strip()
         if requested_directory:
             candidate = Path(os.path.expandvars(requested_directory)).expanduser()
-            if candidate.is_dir():
+            if not candidate.is_dir():
+                emit_dashboard("DASHBOARD_MATCH", {
+                    "status": "error",
+                    "event": "invalid_recording_directory",
+                    "error": f"A pasta não existe: {candidate}",
+                })
+            elif (
+                recording_directory is not None
+                and candidate.resolve() != recording_directory.resolve()
+            ):
+                emit_dashboard("DASHBOARD_MATCH", {
+                    "status": "error",
+                    "event": "recording_directory_mismatch",
+                    "error": (
+                        f"A pasta escolhida ({candidate}) difere da pasta real do Aitum "
+                        f"({recording_directory}). Altera o Recording Path no Aitum ou mantém a pasta detetada."
+                    ),
+                    "recording_directory": str(recording_directory),
+                })
+            elif (
+                recording_directory is None
+                and "definições avançadas" in recording_directory_source.lower()
+            ):
+                emit_dashboard("DASHBOARD_MATCH", {
+                    "status": "error",
+                    "event": "aitum_path_not_configured",
+                    "error": (
+                        "O Aitum está em definições avançadas com Recording Path vazio. "
+                        "Selecionar uma pasta no Observer não altera essa definição; configura-a no Aitum Vertical."
+                    ),
+                })
+            else:
                 recording_directory = candidate.resolve()
                 recording_directory_source = "selecionada no dashboard"
                 emit_dashboard("DASHBOARD_MATCH", {
@@ -1515,12 +1546,6 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 })
                 if recording_mode == "full" and match_detector.in_match and not active_match_recording:
                     begin_detected_match(match_detector.last_signal or "JOGO JÁ EM CURSO", "folder_selected")
-            else:
-                emit_dashboard("DASHBOARD_MATCH", {
-                    "status": "error",
-                    "event": "invalid_recording_directory",
-                    "error": f"A pasta não existe: {candidate}",
-                })
 
         requested_mode = control.get("mode")
         if requested_mode in {"backtrack", "full"}:
