@@ -34,7 +34,8 @@ OLLAMA_URL = "http://127.0.0.1:11434"
 
 EVENT_PATTERNS = {
     "enemy_killed": re.compile(r"\bENEMY\s+KILLED\b", re.IGNORECASE),
-    "elimination": re.compile(r"\bELIMINAT(?:ION|ED)\b", re.IGNORECASE),
+    # "ELIMINATED" also appears in scoreboard/legend UI; only the event noun is a HUD trigger.
+    "elimination": re.compile(r"\bELIMINATION\b", re.IGNORECASE),
     "double_kill": re.compile(r"\bDOUBLE\s+KILL\b", re.IGNORECASE),
     "triple_kill": re.compile(r"\bTRIPLE\s+KILL\b", re.IGNORECASE),
     "squad_wipe": re.compile(r"\b(?:SQUAD|TEAM)\s+WIPE(?:D)?\b", re.IGNORECASE),
@@ -74,11 +75,14 @@ Decide apenas se este momento merece ser guardado como clip.
 Regras obrigatórias:
 - Inspeciona as imagens; o texto OCR é uma pista e pode estar errado.
 - Não inventes texto, mortes, vítimas, nomes, contadores ou acontecimentos.
-- ENEMY DOWN / ENEMY DOWNED significa apenas derrube, nunca eliminação confirmada.
-- ENEMY KILLED, ELIMINATION/ELIMINATED, DOUBLE KILL, TRIPLE KILL e SQUAD/TEAM WIPED são sinais relevantes apenas se forem realmente visíveis nas imagens.
+- ENEMY DOWN / ENEMY DOWNED significa apenas derrube, nunca eliminação confirmada; não aproves um clip apenas por um derrube.
+- ENEMY KILLED, ELIMINATION, DOUBLE KILL, TRIPLE KILL e SQUAD/TEAM WIPED são sinais relevantes apenas se forem realmente visíveis como notificação de jogo.
+- Texto de SCOREBOARD, MATCH STATUS, GULAG TIMER, CIRCLE TIMER, LEGEND, SQUAD PING, mapa, placar ou menu não é uma notificação de kill, mesmo que contenha ELIMINATED ou nomes de jogadores.
+- MOST WANTED COMPLETE, BOUNTY COMPLETE, CONTRACT COMPLETE, DAILY CHALLENGE e qualquer missão/desafio concluído nunca significam vitória da partida.
+- VICTORY só é válido quando a imagem mostra claramente o ecrã/indicação de vitória da partida Warzone.
 - XP, dano, Armor Break, loot ou tiros isolados não são, por si só, uma kill nem motivo suficiente para guardar um clip.
 - Usa save_clip apenas quando existe evidência visual clara de um acontecimento interessante.
-- Usa ignore quando as imagens contradizem o OCR ou não mostram um momento digno de clip.
+- Usa ignore quando as imagens contradizem o OCR ou mostram apenas menus, placares, mapas ou missões.
 - Usa uncertain quando a imagem não permite decidir. Não transformes incerteza em confirmação.
 - A categoria enemy_downed não pode ser apresentada como eliminação.
 Responde exclusivamente no JSON exigido, em português de Portugal."""
@@ -176,9 +180,35 @@ def load_config(path: Path) -> dict[str, Any]:
     return config
 
 
-def detect_hud_signals(text: str) -> list[str]:
-    """Return literal HUD signal categories; this stage never confirms a kill."""
+MENU_MAP_PATTERNS = {
+    "match_status": re.compile(r"\bMATCH\s*STATUS\b", re.IGNORECASE),
+    "scoreboard": re.compile(r"\bSCOREBOARD\b", re.IGNORECASE),
+    "gulag_timer": re.compile(r"\bGULAG\s+TIMER\b", re.IGNORECASE),
+    "circle_timer": re.compile(r"\bCIRCLE\s+TIMER\b", re.IGNORECASE),
+    "legend": re.compile(r"\bLEGEND\b", re.IGNORECASE),
+    "squad_ping": re.compile(r"\bSQUAD\s+PING\b", re.IGNORECASE),
+}
+
+
+def is_menu_or_map_screen(text: str) -> bool:
+    """Identify the combined map/scoreboard signature seen in false-positive logs."""
     if not isinstance(text, str) or not text.strip():
+        return False
+    matches = {name for name, pattern in MENU_MAP_PATTERNS.items() if pattern.search(text)}
+    if "scoreboard" in matches and len(matches.intersection({
+        "match_status", "gulag_timer", "circle_timer", "legend", "squad_ping"
+    })) >= 1:
+        return True
+    if "match_status" in matches and len(matches.intersection({
+        "gulag_timer", "circle_timer", "legend", "squad_ping"
+    })) >= 1:
+        return True
+    return len(matches) >= 3
+
+
+def detect_hud_signals(text: str) -> list[str]:
+    """Return HUD signals only outside the known Warzone map/scoreboard UI state."""
+    if not isinstance(text, str) or not text.strip() or is_menu_or_map_screen(text):
         return []
     return [name for name, pattern in EVENT_PATTERNS.items() if pattern.search(text)]
 
@@ -490,6 +520,36 @@ def extract_ocr_text(result: dict[str, Any]) -> str:
     ).strip()
 
 
+def extract_ocr_words(result: dict[str, Any]) -> list[dict[str, Any]]:
+    """Retain local OCR word rectangles for auditing HUD location and false positives."""
+    regions = result.get("regions")
+    if not isinstance(regions, list):
+        return []
+    width = max(1, int(result.get("width") or 1))
+    height = max(1, int(result.get("height") or 1))
+    output: list[dict[str, Any]] = []
+    for region in regions:
+        if not isinstance(region, dict):
+            continue
+        for word in region.get("words", []):
+            if not isinstance(word, dict) or not str(word.get("text") or "").strip():
+                continue
+            try:
+                x, y = float(word.get("x", 0)), float(word.get("y", 0))
+                w, h = float(word.get("w", 0)), float(word.get("h", 0))
+            except (TypeError, ValueError):
+                continue
+            output.append({
+                "region": str(region.get("name") or "unknown"),
+                "text": str(word["text"]),
+                "x": round(x, 1), "y": round(y, 1),
+                "w": round(w, 1), "h": round(h, 1),
+                "x_norm": round(x / width, 4), "y_norm": round(y / height, 4),
+                "w_norm": round(w / width, 4), "h_norm": round(h / height, 4),
+            })
+    return output[:160]
+
+
 def write_jsonl(path: Path, item: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as stream:
@@ -512,7 +572,7 @@ def build_ocr_request(image_data: bytes) -> dict[str, Any]:
     return {
         "image_base64": base64.b64encode(image_data).decode("ascii"),
         "regions": [{"name": "full_frame", "x": 0, "y": 0, "w": 1, "h": 1}],
-        "details": False,
+        "details": True,
     }
 
 
@@ -534,7 +594,7 @@ def capture_ocr(
     worker: WindowsOCR,
     source_name: str,
     capture_config: dict[str, Any],
-) -> tuple[bytes, str, tuple[int, int]]:
+) -> tuple[bytes, str, tuple[int, int], dict[str, Any]]:
     image_data = obs.get_source_screenshot(
         source_name,
         min(int(capture_config.get("image_width", 1280)), 1280),
@@ -553,7 +613,7 @@ def capture_ocr(
             f"O Windows OCR não conseguiu processar a imagem recebida do OBS: {exc}"
         ) from exc
 
-    return image_data, extract_ocr_text(ocr_result), dimensions
+    return image_data, extract_ocr_text(ocr_result), dimensions, ocr_result
 
 def create_event_directory(base: Path) -> Path:
     base.mkdir(parents=True, exist_ok=True)
@@ -578,6 +638,8 @@ def log_candidate_result(
         "elapsed_seconds": round(candidate["elapsed_seconds"], 3),
         "ocr_text": candidate["ocr_text"],
         "ocr_signals": candidate["signals"],
+        "ocr_word_boxes": candidate.get("ocr_word_boxes", []),
+        "screen_state": "menu_map" if is_menu_or_map_screen(candidate.get("ocr_text", "")) else "not_flagged",
         "qwen": qwen_result,
         "qwen_error": error,
         "decision": (
@@ -725,6 +787,7 @@ def request_aitum_clip(
         "visual_confirmation": False,
         "kill_confirmed": False,
         "saved_during_shutdown": saved_during_shutdown,
+        "requested_at": utc_now(),
     }
     write_jsonl(run_dir / "events.jsonl", record)
     print(
@@ -754,15 +817,18 @@ def persist_candidate_images(candidate: dict[str, Any], run_dir: Path) -> None:
 
 
 def hud_trigger_result(candidate: dict[str, Any]) -> dict[str, Any] | None:
-    """Create a clip recommendation from explicit HUD event text, without Qwen veto."""
+    """Approve only strong, explicit HUD notifications; ambiguous text goes to Qwen."""
+    text = str(candidate.get("ocr_text", ""))
+    if is_menu_or_map_screen(text):
+        return None
     signals = set(candidate.get("signals", []))
     priorities = [
         ("victory", "victory", r"\bVICTORY\b|\bWARZONE\s+WIN\b"),
         ("squad_wipe", "squad_wipe", r"\b(?:SQUAD|TEAM)\s+WIPE(?:D)?\b"),
         ("triple_kill", "triple_kill", r"\bTRIPLE\s+KILL\b"),
         ("double_kill", "double_kill", r"\bDOUBLE\s+KILL\b"),
-        ("elimination", "elimination", r"\bELIMINAT(?:ION|ED)\b|\bENEMY\s+KILLED\b"),
-        ("enemy_downed", "enemy_downed", r"\bENEMY\s+DOWN(?:ED)?\b"),
+        ("enemy_killed", "elimination", r"\bENEMY\s+KILLED\b"),
+        ("elimination", "elimination", r"\bELIMINATION\b"),
     ]
     match = next(
         ((signal, category, pattern) for signal, category, pattern in priorities if signal in signals),
@@ -770,38 +836,22 @@ def hud_trigger_result(candidate: dict[str, Any]) -> dict[str, Any] | None:
     )
     if match is None:
         return None
-
     signal, category, pattern = match
     evidence = [
-        line.strip()
-        for line in str(candidate.get("ocr_text", "")).splitlines()
+        line.strip() for line in text.splitlines()
         if re.search(pattern, line, re.IGNORECASE)
     ]
     if not evidence:
         evidence = [signal.replace("_", " ").upper()]
-
-    if category == "enemy_downed":
-        summary = (
-            "O HUD indicou ENEMY DOWNED. Clip recomendado. "
-            "Isto representa um derrube, não uma eliminação confirmada."
-        )
-        uncertainty = (
-            "Decisão baseada no sinal textual explícito do HUD. "
-            "O derrube não deve ser apresentado como eliminação confirmada."
-        )
-    else:
-        summary = f"O HUD indicou {category.replace('_', ' ').upper()}. Clip recomendado."
-        uncertainty = (
-            "Decisão baseada no sinal textual explícito do HUD; "
-            "não foi necessária validação visual pelo Qwen."
-        )
-
     return {
         "decision": "save_clip",
         "category": category,
-        "event_summary": summary,
+        "event_summary": f"O HUD indicou {category.replace('_', ' ').upper()}. Clip recomendado.",
         "visible_evidence": evidence[:6],
-        "uncertainty": uncertainty,
+        "uncertainty": (
+            "Sinal textual explícito fora do ecrã de mapa/placar; "
+            "não foi necessária validação visual pelo Qwen."
+        ),
     }
 
 
@@ -813,6 +863,29 @@ def finalize_candidate(
     max_pending: int,
     run_dir: Path,
 ) -> None:
+    signals = set(candidate.get("signals", []))
+    confirmed_signals = {
+        "enemy_killed", "elimination", "double_kill", "triple_kill", "squad_wipe", "victory"
+    }
+    if "enemy_downed" in signals and not signals.intersection(confirmed_signals):
+        candidate["decision_source"] = "rule_unconfirmed"
+        downed_result = {
+            "decision": "ignore",
+            "category": "enemy_downed",
+            "event_summary": "Derrube detetado; não foi encontrada confirmação de eliminação. Não foi enviado clip.",
+            "visible_evidence": ["ENEMY DOWN/DOWNED"],
+            "uncertainty": "Um derrube isolado não gera gravação automática para evitar clips redundantes.",
+        }
+        emit_dashboard("DASHBOARD_EVENT", {
+            "event_id": candidate["event_id"], "category": "enemy_downed",
+            "decision": "ignore", "summary": downed_result["event_summary"],
+            "signals": candidate.get("signals", []), "source": "REGRA",
+            "observed_at": candidate.get("observed_at"),
+        })
+        log_candidate_result(run_dir, candidate, downed_result, None, auto_save)
+        print(f"[IGNORADO] {candidate['event_id']} | derrube sem eliminação confirmada", flush=True)
+        return
+
     hud_result = hud_trigger_result(candidate)
     if hud_result is not None:
         candidate["decision_source"] = "hud_ocr"
@@ -1098,10 +1171,11 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
 
             loop_started = time.monotonic()
             now_utc = utc_now()
-            image_data, ocr_text, image_size = capture_ocr(
+            image_data, ocr_text, image_size, ocr_result = capture_ocr(
                 obs, worker, source_name, config["capture"]
             )
             frame_history.append(image_data)
+            ocr_word_boxes = extract_ocr_words(ocr_result)
             signals = detect_hud_signals(ocr_text)
             now = time.monotonic()
 
@@ -1133,6 +1207,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                         "last_seen_monotonic": now,
                         "signals": list(signals),
                         "ocr_text": ocr_text,
+                        "ocr_word_boxes": ocr_word_boxes,
                         "images": list(frame_history),
                     }
                 else:
@@ -1147,6 +1222,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                             active_candidate["ocr_text"] + "\n" + ocr_text
                         )[-3000:]
                     active_candidate["images"] = list(frame_history)
+                    active_candidate["ocr_word_boxes"] = ocr_word_boxes
             elif (
                 active_candidate is not None
                 and now - active_candidate["last_seen_monotonic"] >= group_gap
