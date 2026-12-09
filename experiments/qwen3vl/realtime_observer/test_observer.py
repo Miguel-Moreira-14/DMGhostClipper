@@ -249,7 +249,7 @@ class RealtimeObserverTests(unittest.TestCase):
         self.assertEqual(result["category"], "elimination")
 
     def test_tenth_and_spaced_ordinal_kill_are_detected(self):
-        for text in ("10TH KILL", "10 TH KILL"):
+        for text in ("10TH KILL", "10 TH KILL", "1ST: KILL"):
             with self.subTest(text=text):
                 signals = detect_hud_signals(text)
                 self.assertIn("ordinal_kill", signals)
