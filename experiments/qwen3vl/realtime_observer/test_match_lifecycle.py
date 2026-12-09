@@ -38,6 +38,15 @@ class MatchLifecycleTests(unittest.TestCase):
         detector.observe("BUY STATION")
         self.assertTrue(detector.in_match)
 
+    def test_enemy_squad_eliminated_is_not_a_match_end(self):
+        self.assertEqual(match_signal("SQUAD ELIMINATED"), ("active", "SQUAD ELIMINATED"))
+
+    def test_own_squad_eliminated_is_a_match_end(self):
+        self.assertEqual(
+            match_signal("YOUR SQUAD WAS ELIMINATED"),
+            ("end", "YOUR SQUAD WAS ELIMINATED"),
+        )
+
     def test_map_and_menu_terms_alone_do_not_start_or_end_a_match(self):
         detector = MatchLifecycleDetector()
         for text in ("MATCH STATUS SCOREBOARD", "LOBBY", "ELIMINATED", ""):
