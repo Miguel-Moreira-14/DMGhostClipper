@@ -538,6 +538,13 @@ class RealtimeObserverTests(unittest.TestCase):
             )
             self.assertEqual(candidate["image_path"], candidate["image_paths"][-1])
 
+    def test_default_config_has_safe_full_match_recording_defaults(self):
+        config = default_config()
+        self.assertEqual(config["recording"]["directory"], "")
+        self.assertEqual(config["recording"]["analysis_interval_seconds"], 1.0)
+        self.assertEqual(config["recording"]["qwen_interval_seconds"], 30.0)
+        self.assertEqual(config["recording"]["maximum_highlights"], 30)
+
     def test_default_config_is_local_only(self):
         config = default_config()
         self.assertEqual(config["ollama"]["url"], "http://127.0.0.1:11434")
