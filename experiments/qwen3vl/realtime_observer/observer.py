@@ -1629,17 +1629,21 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     )
                 except Exception as exc:
                     error = f"Não foi possível alterar o Backtrack do Aitum: {exc}"
-                    if (
-                        previous_mode == "backtrack"
-                        and requested_mode == "off"
-                        and aitum_backtrack_auto_start is True
-                    ):
+                    if previous_mode == "backtrack" and requested_mode == "off":
                         error += (
-                            " O Aitum está configurado para iniciar Backtrack durante transmissão/gravação "
-                            "e pode reativá-lo depois do comando de paragem. Desativa "
-                            "'Backtrack runs while streaming/recording' em Aitum Vertical → Settings → General → Backtrack, "
-                            "e confirma que o botão Always On do dock Aitum está desligado."
+                            " Se o Backtrack voltou a ficar ativo, verifica o arranque automático do Aitum: "
+                            "desativa 'Backtrack runs while streaming/recording' em Aitum Vertical → "
+                            "Settings → General → Backtrack e confirma que o botão Always On do dock "
+                            "Aitum está desligado."
                         )
+                        if aitum_backtrack_auto_start is True:
+                            error += (
+                                " A configuração guardada da canvas confirma que o arranque automático está ativo."
+                            )
+                        elif aitum_backtrack_auto_start is None:
+                            error += (
+                                " O Observer não conseguiu ler essa definição; confirma-a manualmente no Aitum."
+                            )
                     # If Full Match was already stopped, remain safely OFF.
                     recording_mode = "off" if previous_mode == "full" else previous_mode
                     switch_error = error
