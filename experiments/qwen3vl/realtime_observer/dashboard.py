@@ -1580,8 +1580,41 @@ class ObserverDashboard:
                 self._page_value(card, "Vídeos analisados", str(analysis.get("videos_analysed", "—")))
                 self._page_value(card, "Momentos aprovados", str(analysis.get("highlights", "—")))
                 self._page_value(card, "Clips individuais", str(len(analysis.get("clip_files") or [])))
+                self._page_value(card, "Folhas Qwen com erro", str(analysis.get("qwen_failed_sheets", "—")), AMBER if int(analysis.get("qwen_failed_sheets", 0) or 0) else MUTED)
+                if analysis.get("status") == "completed" and int(analysis.get("highlights", 0) or 0) == 0:
+                    self._label(
+                        card,
+                        "ANÁLISE CONCLUÍDA: o VOD foi processado, mas não foram encontrados momentos com pontuação suficiente. Não é uma falha de gravação.",
+                        8, AMBER, bg="#0B1018", wraplength=900,
+                    ).pack(anchor="w", pady=(7, 0))
                 if analysis.get("error"):
                     self._label(card, str(analysis["error"]), 8, RED, bg="#0B1018", wraplength=900).pack(anchor="w", pady=(6, 0))
+                file_actions = tk.Frame(card, bg="#0B1018")
+                file_actions.pack(fill="x", pady=(8, 0))
+                if analysis.get("report") and Path(str(analysis["report"])).is_file():
+                    tk.Button(
+                        file_actions, text="ABRIR REPORT.JSON",
+                        command=lambda selected=Path(str(analysis["report"])): self._open_file(selected),
+                        bg="#263143", fg=TEXT, activebackground="#394A62",
+                        relief="flat", bd=0, padx=9, pady=5,
+                        font=("Segoe UI", 7, "bold"), cursor="hand2",
+                    ).pack(side="left", padx=(0, 6))
+                if analysis.get("log") and Path(str(analysis["log"])).is_file():
+                    tk.Button(
+                        file_actions, text="ABRIR LOG",
+                        command=lambda selected=Path(str(analysis["log"])): self._open_file(selected),
+                        bg="#263143", fg=TEXT, activebackground="#394A62",
+                        relief="flat", bd=0, padx=9, pady=5,
+                        font=("Segoe UI", 7, "bold"), cursor="hand2",
+                    ).pack(side="left", padx=(0, 6))
+                if analysis.get("output_dir") and Path(str(analysis["output_dir"])).is_dir():
+                    tk.Button(
+                        file_actions, text="ABRIR PASTA DA ANÁLISE",
+                        command=lambda selected=Path(str(analysis["output_dir"])): self._open_directory(selected),
+                        bg="#263143", fg=TEXT, activebackground="#394A62",
+                        relief="flat", bd=0, padx=9, pady=5,
+                        font=("Segoe UI", 7, "bold"), cursor="hand2",
+                    ).pack(side="left")
                 if analysis.get("log_tail"):
                     log_box = tk.Frame(card, bg="#101722", padx=8, pady=7)
                     log_box.pack(fill="x", pady=(6, 0))
@@ -1670,6 +1703,7 @@ class ObserverDashboard:
             ("Segundos antes do evento", "before_seconds", 8.0),
             ("Segundos depois do evento", "after_seconds", 6.0),
             ("Máximo de highlights por partida", "maximum_highlights", 30),
+            ("Tempo máximo para finalizar VOD (s)", "file_wait_seconds", 30),
         ):
             self._page_value(settings, label, str(recording.get(key, default)))
         self._page_value(settings, "Modo de imagem", "Fotograma vertical completo")
