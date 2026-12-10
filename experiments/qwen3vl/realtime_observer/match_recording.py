@@ -225,13 +225,13 @@ def wait_for_new_recordings(
                 stat = path.stat()
             except OSError:
                 continue
-            # On Windows st_ctime is the creation time. The small grace period
-            # allows Aitum's optional post-recording remux to create its final file.
-            # Windows st_ctime is the creation time; on POSIX it is metadata
-            # change time, so use mtime there. The pre-recording snapshot is
-            # the primary guard against picking up older files.
+            # On Windows st_ctime is the creation time; on POSIX st_mtime is
+            # the most useful approximation. The pre-recording snapshot is the
+            # primary guard against old files. Do not impose an arbitrary
+            # post-stop cutoff: large recordings/remux operations can appear
+            # later, while the configured file_wait timeout bounds this scan.
             created = stat.st_ctime if os.name == "nt" else stat.st_mtime
-            if created < started_at - 5.0 or created > stopped_at + 20.0:
+            if created < started_at - 5.0:
                 continue
             if stat.st_size <= 0:
                 continue
