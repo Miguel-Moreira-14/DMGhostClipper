@@ -546,19 +546,19 @@ class ObserverDashboard:
         content.pack(side="left", fill="both", expand=True)
 
         # Cinematic hero banner. The source artwork is a local project asset.
-        banner_shell = tk.Frame(content, bg=BG, height=190)
-        banner_shell.pack(fill="x", pady=(0, 7))
+        banner_shell = tk.Frame(content, bg=BG, height=165)
+        banner_shell.pack(fill="x", pady=(0, 6))
         banner_shell.pack_propagate(False)
         self.banner_canvas = tk.Canvas(
-            banner_shell, height=190, bg="#090B12",
+            banner_shell, height=165, bg="#090B12",
             highlightthickness=1, highlightbackground="#5C202D", bd=0,
         )
         self.banner_canvas.pack(fill="both", expand=True)
         self.banner_canvas.bind("<Configure>", self._draw_banner_header)
 
         # Live controls remain visible below the banner, not hidden in a menu.
-        source_bar = tk.Frame(content, bg=BG, height=40)
-        source_bar.pack(fill="x", pady=(0, 7))
+        source_bar = tk.Frame(content, bg=BG, height=36)
+        source_bar.pack(fill="x", pady=(0, 6))
         source_bar.pack_propagate(False)
         source_left = tk.Frame(source_bar, bg=BG)
         source_left.pack(side="left", fill="y")
@@ -631,10 +631,11 @@ class ObserverDashboard:
         self.stop_button.pack(side="left")
 
         # Top signal cards.
-        status_row = tk.Frame(content, bg=BG, height=82)
-        status_row.pack(fill="x", pady=(0, 8))
+        status_row = tk.Frame(content, bg=BG, height=76)
+        status_row.pack(fill="x", pady=(0, 7))
         status_row.pack_propagate(False)
-        status_row.grid_columnconfigure((0, 1, 2, 3), weight=1, uniform="status")
+        for column in range(4):
+            status_row.grid_columnconfigure(column, weight=1, uniform="status")
         status_specs = (
             ("observer", "OBS", "Ligação WebSocket", "◉"),
             ("backtrack", "BACKTRACK", "Buffer Aitum", "↶"),
@@ -680,13 +681,13 @@ class ObserverDashboard:
             self.status_widgets[key] = (dot, main, detail)
 
         # Main command area: live counters, central Observer, recent events.
-        middle = tk.Frame(content, bg=BG, height=365)
-        middle.pack(fill="x", pady=(0, 8))
+        middle = tk.Frame(content, bg=BG, height=390)
+        middle.pack(fill="x", pady=(0, 7))
         middle.pack_propagate(False)
 
         detection_shell, detection = self._neon_panel(
             middle, fill="#090D15", accent="#702435",
-            width=265, height=365, padx=13, pady=12,
+            width=265, height=390, padx=13, pady=12,
         )
         detection_shell.pack(side="left", fill="y")
         self._label(
@@ -730,7 +731,7 @@ class ObserverDashboard:
 
         center_shell, center = self._neon_panel(
             middle, fill="#080C14", accent="#8A2739",
-            height=365, padx=14, pady=10,
+            height=390, padx=14, pady=10,
         )
         center_shell.pack(side="left", fill="both", expand=True, padx=8)
         self._label(
@@ -738,7 +739,7 @@ class ObserverDashboard:
             8, MUTED, "bold", bg="#080C14",
         ).pack(anchor="n")
         orb = tk.Canvas(
-            center, height=184, bg="#080C14",
+            center, height=138, bg="#080C14",
             highlightthickness=0, bd=0,
         )
         orb.pack(fill="x", pady=(0, 1))
@@ -750,7 +751,7 @@ class ObserverDashboard:
 
         mode_shell, mode_box = self._neon_panel(
             center, fill="#111722", accent="#56202C",
-            height=135, padx=10, pady=8,
+            height=118, padx=8, pady=6,
         )
         mode_shell.pack(fill="x", pady=(0, 6))
         self._label(
@@ -758,10 +759,10 @@ class ObserverDashboard:
             7, MUTED, "bold", bg="#111722",
         ).pack(anchor="w")
         mode_row = tk.Frame(mode_box, bg="#111722")
-        mode_row.pack(fill="x", pady=(6, 4))
+        mode_row.pack(fill="x", pady=(4, 2))
         backtrack_mode = tk.Frame(
             mode_row, bg="#351019", highlightthickness=1,
-            highlightbackground=RED, padx=8, pady=6,
+            highlightbackground=RED, padx=7, pady=4,
         )
         backtrack_mode.pack(side="left", fill="x", expand=True, padx=(0, 5))
         self.mode_buttons["backtrack"] = tk.Button(
@@ -775,7 +776,7 @@ class ObserverDashboard:
         self.mode_buttons["backtrack"].pack(fill="x")
         full_mode = tk.Frame(
             mode_row, bg="#171D27", highlightthickness=1,
-            highlightbackground="#344052", padx=8, pady=6,
+            highlightbackground="#344052", padx=7, pady=4,
         )
         full_mode.pack(side="left", fill="x", expand=True, padx=(5, 0))
         self.mode_buttons["full"] = tk.Button(
@@ -792,20 +793,20 @@ class ObserverDashboard:
             "Escolhe Backtrack ou Jogo Completo.",
             7, MUTED, bg="#111722", wraplength=620, justify="left",
         )
-        self.mode_caption.pack(anchor="w", pady=(2, 4))
+        self.mode_caption.pack(anchor="w", pady=(0, 3))
 
         folder_row = tk.Frame(mode_box, bg="#111722")
-        folder_row.pack(fill="x", pady=(0, 2))
+        folder_row.pack(fill="x", pady=(0, 0))
         self.recording_folder_label = self._label(
             folder_row, "PASTA AITUM: a detetar automaticamente...",
-            7, MUTED, bg="#111722", wraplength=360, justify="left",
+            6, MUTED, bg="#111722", wraplength=360, justify="left",
         )
         self.recording_folder_label.pack(side="left", fill="x", expand=True)
         self.recording_folder_button = tk.Button(
             folder_row, text="PASTA", command=self._choose_recording_folder,
             bg="#263143", fg=TEXT, activebackground="#394A62",
             activeforeground="white", relief="flat", bd=0,
-            padx=9, pady=4, font=("Segoe UI", 7, "bold"), cursor="hand2",
+            padx=8, pady=2, font=("Segoe UI", 6, "bold"), cursor="hand2",
         )
         self.recording_folder_button.pack(side="right", padx=(7, 0))
 
@@ -833,9 +834,9 @@ class ObserverDashboard:
 
         timer_shell, timer_card = self._neon_panel(
             center, fill="#101722", accent="#3E2730",
-            height=59, padx=10, pady=5,
+            height=46, padx=8, pady=4,
         )
-        timer_shell.pack(fill="x", pady=(5, 0))
+        timer_shell.pack(fill="x", pady=(4, 0))
         timer_top = tk.Frame(timer_card, bg="#101722")
         timer_top.pack(fill="x")
         timer_left = tk.Frame(timer_top, bg="#101722")
@@ -857,7 +858,7 @@ class ObserverDashboard:
 
         recent_shell, recent = self._neon_panel(
             middle, fill="#090D15", accent="#702435",
-            width=315, height=365, padx=11, pady=11,
+            width=315, height=390, padx=11, pady=11,
         )
         recent_shell.pack(side="right", fill="y")
         recent_header = tk.Frame(recent, bg="#090D15")
@@ -908,8 +909,8 @@ class ObserverDashboard:
         self.feed_placeholder.pack(anchor="w", padx=9, pady=12)
 
         # Five actual session counters, matching the reference composition.
-        stats = tk.Frame(content, bg=BG, height=76)
-        stats.pack(fill="x", pady=(0, 8))
+        stats = tk.Frame(content, bg=BG, height=72)
+        stats.pack(fill="x", pady=(0, 7))
         stats.pack_propagate(False)
         stat_specs = (
             ("clips", "CLIPS HOJE", "▣"),
@@ -918,7 +919,8 @@ class ObserverDashboard:
             ("triple_kills", "TRIPLE KILLS", "☠×3"),
             ("squad_wipes", "SQUAD WIPES", "♟"),
         )
-        stats.grid_columnconfigure((0, 1, 2, 3, 4), weight=1, uniform="session")
+        for column in range(5):
+            stats.grid_columnconfigure(column, weight=1, uniform="session")
         for index, (key, label, glyph) in enumerate(stat_specs):
             shell, tile = self._neon_panel(
                 stats, fill="#0B1018", accent="#662332",
@@ -942,7 +944,7 @@ class ObserverDashboard:
         # Recent individual MP4s: real extracted thumbnails, whole card opens the file.
         clips_shell, clips_panel = self._neon_panel(
             content, fill="#090D15", accent="#702435",
-            height=169, padx=12, pady=8,
+            height=160, padx=12, pady=7,
         )
         clips_shell.pack(fill="x", pady=(0, 7))
         clips_header = tk.Frame(clips_panel, bg="#090D15")
@@ -957,7 +959,7 @@ class ObserverDashboard:
         self.clip_count_label.pack(side="right")
         tk.Frame(clips_panel, bg=RED, height=2).pack(fill="x", pady=(0, 5))
         self.clip_canvas = tk.Canvas(
-            clips_panel, height=111, bg="#090D15",
+            clips_panel, height=104, bg="#090D15",
             highlightthickness=0, bd=0,
         )
         clip_scroll = tk.Scrollbar(
@@ -1317,7 +1319,7 @@ class ObserverDashboard:
                 try:
                     with Image.open(cache_path) as source:
                         thumb = source.convert("RGB").resize(
-                            (198, 83), Image.Resampling.LANCZOS
+                            (198, 74), Image.Resampling.LANCZOS
                         )
                     photo = ImageTk.PhotoImage(thumb, master=self.root)
                     self.clip_thumbnail_images[clip_path] = photo
@@ -1326,12 +1328,18 @@ class ObserverDashboard:
             if photo is None:
                 self._request_clip_thumbnail(clip_path)
 
+            clip_category = next(
+                (
+                    category for category in CLIP_CATEGORY_LABELS
+                    if f"_{category}_" in f"_{path.stem.lower()}_"
+                ),
+                "unknown",
+            )
             accent = CATEGORY_STYLE.get(
-                path.stem.lower().split("_")[1] if len(path.stem.split("_")) > 2 else "unknown",
-                CATEGORY_STYLE["unknown"],
+                clip_category, CATEGORY_STYLE["unknown"],
             )[2]
             tile = tk.Frame(
-                self.clip_inner, bg="#111722", width=222, height=108,
+                self.clip_inner, bg="#111722", width=222, height=102,
                 padx=8, pady=6, highlightthickness=1,
                 highlightbackground=accent,
             )
@@ -1339,7 +1347,7 @@ class ObserverDashboard:
             tile.pack_propagate(False)
 
             poster = tk.Frame(
-                tile, bg="#090D15", width=198, height=83,
+                tile, bg="#090D15", width=198, height=74,
             )
             poster.pack(fill="x")
             poster.pack_propagate(False)
@@ -2181,7 +2189,7 @@ class ObserverDashboard:
 
         card_shell, card = self._neon_panel(
             self.feed_inner, fill="#111722", accent=accent,
-            height=76, padx=7, pady=6,
+            height=76, padx=5, pady=3,
         )
         children = self.feed_inner.winfo_children()
         card_shell.pack(
@@ -2189,7 +2197,7 @@ class ObserverDashboard:
             before=children[0] if children else None,
         )
         icon_tile = tk.Frame(
-            card, bg=card_bg, width=57, height=55,
+            card, bg=card_bg, width=52, height=50,
             highlightthickness=1, highlightbackground=accent,
         )
         icon_tile.pack(side="left", padx=(0, 9))
@@ -2202,10 +2210,6 @@ class ObserverDashboard:
             self._label(
                 icon_tile, glyph, 14, TEXT, "bold", bg=card_bg,
             ).pack(anchor="center", pady=(3, 0))
-        self._label(
-            icon_tile, stamp, 6, accent, "bold", bg=card_bg,
-        ).pack(anchor="center", pady=(0, 2))
-
         details = tk.Frame(card, bg="#111722")
         details.pack(side="left", fill="both", expand=True)
         title_row = tk.Frame(details, bg="#111722")
