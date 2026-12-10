@@ -1881,8 +1881,7 @@ class ObserverDashboard:
                 }))
             except Exception as exc:
                 try:
-                    failure_tail = "
-".join(
+                    failure_tail = "\n".join(
                         log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-30:]
                     )[-3500:]
                 except OSError:
