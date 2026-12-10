@@ -1183,8 +1183,19 @@ class ObserverDashboard:
                         status["manifest"] = json.loads(manifest.read_text(encoding="utf-8"))
                     except (OSError, UnicodeError, json.JSONDecodeError):
                         status["manifest"] = {}
+                manifests = sorted(
+                    folder.rglob("analysis-job.json"),
+                    key=lambda item: item.stat().st_mtime_ns,
+                )
+                if manifests:
+                    try:
+                        status["manifest"] = json.loads(
+                            manifests[-1].read_text(encoding="utf-8")
+                        )
+                    except (OSError, UnicodeError, json.JSONDecodeError):
+                        status["manifest"] = {}
                 reports = sorted(
-                    folder.glob("analysis-*/report.json"),
+                    folder.rglob("analysis-*/report.json"),
                     key=lambda item: item.stat().st_mtime_ns,
                 )
                 if reports:
@@ -1194,6 +1205,8 @@ class ObserverDashboard:
                             "status": "completed",
                             "report": str(reports[-1]),
                             "videos": report.get("videos", []),
+                            "videos_analysed": len(report.get("videos", [])),
+                            "input_videos": (status.get("manifest") or {}).get("input_videos", []),
                             "clip_files": [
                                 str(value) for value in report.get("individual_clips", [])
                                 if isinstance(value, str) and Path(value).is_file()
@@ -1205,6 +1218,8 @@ class ObserverDashboard:
                         status["status"] = "report_error"
                 elif status.get("manifest"):
                     status["status"] = "started"
+                if not status.get("input_videos"):
+                    status["input_videos"] = (status.get("manifest") or {}).get("input_videos", [])
                 discovered[match_id] = status
         self.match_analysis_status.update(discovered)
 
@@ -1379,6 +1394,12 @@ class ObserverDashboard:
             })
             event = str(record.get("event") or "")
             group["events"].append(record)
+            for video in record.get("videos") or []:
+                if isinstance(video, str) and video not in group["videos"]:
+                    group["videos"].append(video)
+            for video in record.get("input_videos") or []:
+                if isinstance(video, str) and video not in group["videos"]:
+                    group["videos"].append(video)
             if event == "recording_started":
                 group["status"] = "GRAVADA"
                 group["started_at"] = str(record.get("observed_at") or "")
@@ -1419,9 +1440,13 @@ class ObserverDashboard:
                 f"Estado: {analysis.get('status') or group.get('status') or 'REGISTADA'}",
             )
             videos = [path for path in group.get("videos", []) if Path(path).is_file()]
-            if not videos and analysis.get("manifest"):
+            if not videos:
+                raw_inputs = (
+                    analysis.get("input_videos")
+                    or (analysis.get("manifest") or {}).get("input_videos", [])
+                )
                 videos = [
-                    value for value in analysis["manifest"].get("input_videos", [])
+                    value for value in raw_inputs
                     if isinstance(value, str) and Path(value).is_file()
                 ]
             if not videos:
@@ -2808,7 +2833,7 @@ class ObserverDashboard:
                     )
                 elif status == "failed":
                     self._set_log(
-                        f"Falha na análise da partida: {payload.get('error') or payload.get('log') or 'ver log'}",
+                        f"Falha na análise da partida: {payload.get('error') or payload.get('log_tail') or payload.get('log') or 'ver log'}",
                         RED,
                     )
                 if self.active_page == "matches":
