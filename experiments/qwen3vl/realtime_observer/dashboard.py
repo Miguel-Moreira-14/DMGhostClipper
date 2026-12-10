@@ -20,6 +20,7 @@ from pathlib import Path
 from PIL import Image, ImageTk
 
 from obs_ws import ObsWebSocket
+from match_recording import build_match_analyzer_command, run_match_analyzer
 
 
 HERE = Path(__file__).resolve().parent
@@ -342,6 +343,22 @@ class ObserverDashboard:
         self.detection_bars: dict[str, tuple[tk.Canvas, int]] = {}
         self.stat_labels: dict[str, tk.Label] = {}
         self.manual_buttons: list[tk.Button] = []
+        self.nav_buttons: dict[str, tk.Button] = {}
+        self.active_page = "dashboard"
+        self.dashboard_page: tk.Frame | None = None
+        self.secondary_page: tk.Frame | None = None
+        self.secondary_body: tk.Frame | None = None
+        self.source_page_combo: ttk.Combobox | None = None
+        self.source_page_apply_button: tk.Button | None = None
+        self.session_dir: Path | None = None
+        self.session_events: list[dict] = []
+        self.match_records: list[dict] = []
+        self.match_analysis_status: dict[str, dict] = {}
+        self.live_match_status: dict[str, dict] = {}
+        self.latest_ready: dict = {}
+        self.latest_dashboard_status: dict = {}
+        self.diagnostic_log: list[str] = []
+        self.manual_analysis_active: set[str] = set()
         self.recent_clips = load_recent_clip_paths(RECENT_CLIPS_FILE)
         self.clip_canvas: tk.Canvas | None = None
         self.clip_inner: tk.Frame | None = None
@@ -531,21 +548,66 @@ class ObserverDashboard:
         tk.Frame(sidebar, bg=RED, height=2).pack(fill="x", pady=(0, 22))
 
         self._label(
-            sidebar, "MÓDULO ATIVO", 8, MUTED, "bold", bg=SIDEBAR,
-        ).pack(anchor="w", pady=(0, 9))
-        active = tk.Frame(
-            sidebar, bg="#351019", highlightthickness=1,
-            highlightbackground=RED, padx=10, pady=12,
+            sidebar, "MÓDULOS", 8, MUTED, "bold", bg=SIDEBAR,
+        ).pack(anchor="w", pady=(0, 8))
+        navigation = (
+            ("dashboard", "⌂", "DASHBOARD"),
+            ("monitoring", "◎", "MONITORIZAÇÃO"),
+            ("events", "✣", "EVENTOS"),
+            ("clips", "▣", "CLIPS"),
+            ("matches", "▶", "PARTIDAS / VODS"),
+            ("statistics", "▥", "ESTATÍSTICAS"),
         )
-        active.pack(fill="x")
+        for key, glyph, label in navigation:
+            button = tk.Button(
+                sidebar,
+                text=f"{glyph}   {label}",
+                command=lambda selected=key: self._navigate_page(selected),
+                anchor="w",
+                bg="#351019" if key == "dashboard" else SIDEBAR,
+                fg=TEXT if key == "dashboard" else MUTED,
+                activebackground="#4A1420",
+                activeforeground=TEXT,
+                relief="flat",
+                bd=0,
+                padx=10,
+                pady=9,
+                font=("Segoe UI", 8, "bold"),
+                cursor="hand2",
+                highlightthickness=1 if key == "dashboard" else 0,
+                highlightbackground=RED,
+            )
+            button.pack(fill="x", pady=(0, 3))
+            self.nav_buttons[key] = button
+
+        tk.Frame(sidebar, bg="#344052", height=1).pack(fill="x", pady=(10, 8))
         self._label(
-            active, "⌂   DASHBOARD", 10, TEXT, "bold", bg="#351019",
-        ).pack(anchor="w")
-        self._label(
-            sidebar,
-            "Controlo do Observer, estados Aitum, eventos e clips.",
-            8, MUTED, bg=SIDEBAR, wraplength=158, justify="left",
-        ).pack(anchor="w", pady=(12, 0))
+            sidebar, "SISTEMA", 8, MUTED, "bold", bg=SIDEBAR,
+        ).pack(anchor="w", pady=(0, 7))
+        for key, glyph, label in (
+            ("sources", "◉", "FONTES OBS"),
+            ("ai", "✧", "ANÁLISE IA"),
+            ("diagnostics", "⌁", "DIAGNÓSTICO"),
+            ("settings", "⚙", "CONFIGURAÇÕES"),
+        ):
+            button = tk.Button(
+                sidebar,
+                text=f"{glyph}   {label}",
+                command=lambda selected=key: self._navigate_page(selected),
+                anchor="w",
+                bg=SIDEBAR,
+                fg=MUTED,
+                activebackground="#202A38",
+                activeforeground=TEXT,
+                relief="flat",
+                bd=0,
+                padx=10,
+                pady=8,
+                font=("Segoe UI", 8, "bold"),
+                cursor="hand2",
+            )
+            button.pack(fill="x", pady=(0, 2))
+            self.nav_buttons[key] = button
 
         sidebar_spacer = tk.Frame(sidebar, bg=SIDEBAR)
         sidebar_spacer.pack(fill="both", expand=True)
@@ -559,6 +621,7 @@ class ObserverDashboard:
 
         content = tk.Frame(root_shell, bg=BG, padx=14, pady=12)
         content.pack(side="left", fill="both", expand=True)
+        self.dashboard_page = content
 
         # Cinematic hero banner. The source artwork is a local project asset.
         banner_shell = tk.Frame(content, bg=BG, height=165)
@@ -1004,6 +1067,13 @@ class ObserverDashboard:
             footer, "À espera de ligação ao OBS.", 8, MUTED, bg=BG,
         )
         self.log_label.pack(side="left", fill="x", expand=True)
+
+        self.secondary_page = tk.Frame(
+            root_shell, bg=BG, padx=22, pady=20,
+        )
+        self.secondary_page.pack_forget()
+        self.secondary_body = tk.Frame(self.secondary_page, bg=BG)
+        self.secondary_body.pack(fill="both", expand=True)
 
     def _draw_observer_orb(self, event) -> None:
         canvas = event.widget
