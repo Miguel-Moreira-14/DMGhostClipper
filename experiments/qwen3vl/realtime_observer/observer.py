@@ -1580,6 +1580,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
     def apply_recording_control(control: dict[str, Any]) -> None:
         nonlocal source_name, recording_mode, pending_recording_mode, recording_directory, recording_directory_source
         nonlocal last_mode_command_id, scheduled_save, active_candidate, mode_generation, backtrack_active
+        nonlocal last_debug_ocr_text
         command_id = str(control.get("command_id") or "")
         if not command_id or command_id == last_mode_command_id:
             return
@@ -1598,6 +1599,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 frame_history.clear()
                 active_candidate = None
                 scheduled_save = None
+                last_debug_ocr_text = ""
                 mode_generation += 1
                 emit_dashboard("DASHBOARD_BATCH", {"clear": True})
                 emit_dashboard("DASHBOARD_SOURCE", {
@@ -1901,6 +1903,9 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
 
             loop_started = time.monotonic()
             now_utc = utc_now()
+            control = read_recording_control(mode_control_file)
+            apply_recording_control(control)
+
             image_data, ocr_text, image_size, ocr_result = capture_ocr(
                 obs, worker, source_name, config["capture"]
             )
@@ -1917,9 +1922,6 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 ocr_word_boxes,
             )
             now = time.monotonic()
-
-            control = read_recording_control(mode_control_file)
-            apply_recording_control(control)
             transition = match_detector.observe(ocr_text)
             if transition is not None:
                 if transition.event == "started":
