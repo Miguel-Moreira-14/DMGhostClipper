@@ -120,6 +120,29 @@ class MatchRecordingHelpersTests(unittest.TestCase):
             selected = deduplicate_remuxed_recordings([original, remuxed])
         self.assertEqual(selected, [remuxed])
 
+    def test_snapshot_and_wait_find_recordings_inside_subfolders(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            old_dir = root / "2026" / "12"
+            old_dir.mkdir(parents=True)
+            old_file = old_dir / "old.mkv"
+            old_file.write_bytes(b"old")
+            baseline = snapshot_video_files(root)
+
+            new_dir = root / "2026" / "12" / "10"
+            new_dir.mkdir(parents=True)
+            started = time.time() - 1
+            new_file = new_dir / "full-match-vertical.mp4"
+            new_file.write_bytes(b"new-recording")
+            stopped = time.time() + 1
+            files = wait_for_new_recordings(
+                root, baseline, started, stopped,
+                timeout_seconds=3, stable_polls=1, poll_interval=0.1,
+            )
+
+        self.assertIn(str(old_file.resolve()).casefold(), baseline)
+        self.assertEqual(files, [new_file.resolve()])
+
     def test_snapshot_and_wait_only_return_files_created_during_session(self):
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)

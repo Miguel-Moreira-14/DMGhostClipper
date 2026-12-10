@@ -176,7 +176,7 @@ def snapshot_video_files(directory: Path) -> set[str]:
         raise NotADirectoryError(directory)
     return {
         str(path.resolve()).casefold()
-        for path in directory.iterdir()
+        for path in directory.rglob("*")
         if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS
     }
 
@@ -213,7 +213,9 @@ def wait_for_new_recordings(
     selected: list[Path] = []
     while time.monotonic() < deadline:
         current: list[tuple[str, int, int]] = []
-        for path in directory.iterdir():
+        # Aitum/OBS can place outputs in date/session subfolders. Search the
+        # whole configured recording tree, not only its top level.
+        for path in directory.rglob("*"):
             if not path.is_file() or path.suffix.lower() not in VIDEO_EXTENSIONS:
                 continue
             resolved = str(path.resolve()).casefold()
@@ -225,8 +227,11 @@ def wait_for_new_recordings(
                 continue
             # On Windows st_ctime is the creation time. The small grace period
             # allows Aitum's optional post-recording remux to create its final file.
-            created = getattr(stat, "st_ctime", stat.st_mtime)
-            if created < started_at - 5.0 or created > stopped_at + 12.0:
+            # Windows st_ctime is the creation time; on POSIX it is metadata
+            # change time, so use mtime there. The pre-recording snapshot is
+            # the primary guard against picking up older files.
+            created = stat.st_ctime if os.name == "nt" else stat.st_mtime
+            if created < started_at - 5.0 or created > stopped_at + 20.0:
                 continue
             if stat.st_size <= 0:
                 continue
