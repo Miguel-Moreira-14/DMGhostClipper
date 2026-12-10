@@ -1292,7 +1292,7 @@ def launch_match_analysis(
             command = build_match_analyzer_command(
                 sys.executable,
                 HERE / "auto_highlights.py",
-                videos,
+                resolved_videos,
                 output_dir,
                 config["ollama"]["model"],
                 interval=float(config["recording"]["analysis_interval_seconds"]),
@@ -1305,7 +1305,7 @@ def launch_match_analysis(
                 json.dumps({
                     "match_id": match_id,
                     "created_at": utc_now(),
-                    "input_videos": [str(path) for path in videos],
+                    "input_videos": [str(path) for path in resolved_videos],
                     "command": command,
                     "model": config["ollama"]["model"],
                     "recording_settings": config["recording"],
@@ -1635,11 +1635,24 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     })
                     launch_match_analysis(videos, run_dir, config, match_id)
                 else:
+                    message = (
+                        "A gravação terminou, mas não foi encontrado um ficheiro novo "
+                        "na pasta do Aitum. Confirma o Recording Path e as subpastas."
+                    )
+                    save_match_record(run_dir, {
+                        "match_id": match_id,
+                        "event": "recording_file_not_found",
+                        "signal": signal,
+                        "origin": origin,
+                        "stopped_at": datetime.fromtimestamp(stopped_at).astimezone().isoformat(),
+                        "recording_directory": str(recording["directory"]),
+                        "error": message,
+                    })
                     emit_dashboard("DASHBOARD_MATCH", {
                         "status": "error",
                         "event": "file_not_found",
                         "match_id": match_id,
-                        "message": "A gravação terminou, mas não encontrei um novo ficheiro na pasta configurada do Aitum.",
+                        "message": message,
                         "recording_directory": str(recording["directory"]),
                     })
                     print(

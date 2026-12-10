@@ -16,6 +16,7 @@ from dashboard import (
     merge_recent_clip_paths,
     load_recent_clip_paths,
     save_recent_clip_paths,
+    append_jsonl_record,
 )
 
 
@@ -155,6 +156,16 @@ class DashboardProtocolTests(unittest.TestCase):
             second = clip_thumbnail_cache_path(clip)
         self.assertNotEqual(first, second)
         self.assertEqual(first.suffix, ".jpg")
+
+    def test_match_audit_jsonl_writes_one_valid_json_object_per_line(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "matches.jsonl"
+            append_jsonl_record(path, {"match_id": "M1", "event": "analysis_started"})
+            append_jsonl_record(path, {"match_id": "M1", "event": "analysis_completed"})
+            lines = path.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(json.loads(lines[0])["event"], "analysis_started")
+        self.assertEqual(json.loads(lines[1])["event"], "analysis_completed")
 
     def test_recent_generated_videos_are_persisted_and_deduplicated(self):
         with tempfile.TemporaryDirectory() as folder:

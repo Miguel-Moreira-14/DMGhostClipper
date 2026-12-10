@@ -195,6 +195,13 @@ def save_recent_clip_paths(path: Path, clip_paths: list[str]) -> None:
             temporary.unlink()
 
 
+def append_jsonl_record(path: Path, payload: dict) -> None:
+    """Append one valid JSON object per line to an Observer audit file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
+
+
 def next_recording_mode(current: str, clicked: str) -> str:
     """Toggle one mode on/off; selecting the other mode switches exclusively."""
     if clicked not in {"backtrack", "full"}:
@@ -1228,9 +1235,7 @@ class ObserverDashboard:
                 "log": record.get("log"),
                 "log_tail": record.get("log_tail", ""),
             }
-            previous = discovered.get(match_id)
-            if previous is None or status != "started":
-                discovered[match_id] = recovered
+            discovered[match_id] = recovered
         matches_root = self.session_dir / "matches"
         if matches_root.is_dir():
             try:
@@ -1257,8 +1262,15 @@ class ObserverDashboard:
                         )
                     except (OSError, UnicodeError, json.JSONDecodeError):
                         status["manifest"] = {}
+                recorded_status = discovered.get(match_id, {})
+                manifest_data = status.get("manifest") or {}
+                report_root = Path(
+                    str(manifest_data.get("output_directory") or folder)
+                ).expanduser()
+                if not report_root.is_absolute():
+                    report_root = folder / report_root
                 reports = sorted(
-                    folder.rglob("analysis-*/report.json"),
+                    report_root.glob("analysis-*/report.json"),
                     key=lambda item: item.stat().st_mtime_ns,
                 )
                 if reports:
@@ -1279,8 +1291,15 @@ class ObserverDashboard:
                         })
                     except (OSError, UnicodeError, json.JSONDecodeError):
                         status["status"] = "report_error"
-                elif status.get("manifest") and discovered.get(match_id, {}).get("status") != "failed":
+                elif recorded_status.get("status") == "failed":
+                    status.update(recorded_status)
+                    status["manifest"] = manifest_data
+                    status["output_dir"] = str(folder)
+                    status["input_videos"] = manifest_data.get("input_videos", [])
+                elif status.get("manifest"):
                     status["status"] = "started"
+                elif recorded_status:
+                    status.update(recorded_status)
                 if not status.get("input_videos"):
                     status["input_videos"] = (status.get("manifest") or {}).get("input_videos", [])
                 discovered[match_id] = status
@@ -1468,6 +1487,7 @@ class ObserverDashboard:
             group = groups.setdefault(match_id, {
                 "match_id": match_id, "videos": [], "events": [],
                 "status": "registada", "started_at": "", "stopped_at": "",
+                "error": "",
             })
             event = str(record.get("event") or "")
             group["events"].append(record)
@@ -1486,8 +1506,12 @@ class ObserverDashboard:
                 for video in record.get("videos") or []:
                     if isinstance(video, str) and video not in group["videos"]:
                         group["videos"].append(video)
+            elif event == "recording_file_not_found":
+                group["status"] = "FICHEIRO NÃO ENCONTRADO"
+                group["error"] = str(record.get("error") or "A gravação terminou sem VOD detetado.")
             elif event.startswith("analysis_"):
                 group["status"] = event.replace("analysis_", "").upper()
+                group["error"] = str(record.get("error") or record.get("log_tail") or "")
         for match_id, live in self.live_match_status.items():
             group = groups.setdefault(match_id, {
                 "match_id": match_id, "videos": [], "events": [],
@@ -1527,7 +1551,12 @@ class ObserverDashboard:
                     if isinstance(value, str) and Path(value).is_file()
                 ]
             if not videos:
-                self._label(card, "Ainda não foi associado um ficheiro de vídeo a esta partida.", 8, AMBER, bg="#0B1018").pack(anchor="w", pady=(6, 0))
+                self._label(
+                    card,
+                    group.get("error") or "Ainda não foi associado um ficheiro de vídeo a esta partida.",
+                    8, RED if group.get("error") else AMBER,
+                    bg="#0B1018", wraplength=900,
+                ).pack(anchor="w", pady=(6, 0))
             for video in videos:
                 row = tk.Frame(card, bg="#121A27", padx=8, pady=6)
                 row.pack(fill="x", pady=(5, 0))
@@ -1738,9 +1767,7 @@ class ObserverDashboard:
             return
         try:
             path = self.session_dir / "matches.jsonl"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf-8") as stream:
-                stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            append_jsonl_record(path, payload)
         except OSError as exc:
             self._set_log(f"Não foi possível guardar o registo da análise manual: {exc}", AMBER)
 
@@ -1820,6 +1847,7 @@ class ObserverDashboard:
                         "command": command,
                         "model": model,
                         "recording_settings": recording,
+                        "output_directory": str(output_dir),
                     }, ensure_ascii=False, indent=2),
                     encoding="utf-8",
                 )
