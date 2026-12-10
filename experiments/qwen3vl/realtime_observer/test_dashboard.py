@@ -10,6 +10,11 @@ from dashboard import (
     save_selected_source,
     save_recording_directory,
     next_recording_mode,
+    event_display_label,
+    clip_display_label,
+    merge_recent_clip_paths,
+    load_recent_clip_paths,
+    save_recent_clip_paths,
 )
 
 
@@ -119,12 +124,42 @@ class DashboardProtocolTests(unittest.TestCase):
     def test_non_object_json_is_ignored(self):
         self.assertIsNone(parse_dashboard_line("[DASHBOARD_STATUS] []"))
 
-    def test_down_and_elimination_have_distinct_cards(self):
-        down_title = CATEGORY_STYLE["enemy_downed"][0]
-        kill_title = CATEGORY_STYLE["elimination"][0]
-        self.assertIn("DOWN", down_title)
-        self.assertIn("ELIMINATION", kill_title)
-        self.assertNotEqual(down_title, kill_title)
+    def test_recent_event_labels_are_short_and_do_not_include_ai_summary(self):
+        self.assertEqual(event_display_label("victory"), "VICTORY")
+        self.assertEqual(event_display_label("elimination"), "ELIMINATION")
+        self.assertEqual(event_display_label("double_kill"), "DOUBLE KILL")
+        self.assertEqual(event_display_label("squad_wipe"), "SQUAD WIPE")
+        self.assertEqual(event_display_label("enemy_downed"), "DOWNED")
+
+    def test_generated_clip_filename_maps_to_short_category(self):
+        self.assertEqual(
+            clip_display_label("01_double_kill_000023s.mp4"),
+            "DOUBLE KILL",
+        )
+        self.assertEqual(
+            clip_display_label("02_squad_wipe_000045s.mp4"),
+            "SQUAD WIPE",
+        )
+        self.assertEqual(
+            clip_display_label("03_other_000010s.mp4"),
+            "HIGHLIGHT",
+        )
+
+    def test_recent_generated_videos_are_persisted_and_deduplicated(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            first = root / "01_double_kill_000023s.mp4"
+            second = root / "02_victory_000050s.mp4"
+            first.write_bytes(b"mp4")
+            second.write_bytes(b"mp4")
+            missing = root / "missing.mp4"
+            recent = merge_recent_clip_paths([], [str(first), str(first), str(missing)])
+            self.assertEqual(recent, [str(first.resolve())])
+            recent = merge_recent_clip_paths(recent, [str(second)])
+            index = root / "recent-clips.json"
+            save_recent_clip_paths(index, recent)
+            loaded = load_recent_clip_paths(index)
+        self.assertEqual(loaded, [str(second.resolve()), str(first.resolve())])
 
 
 if __name__ == "__main__":

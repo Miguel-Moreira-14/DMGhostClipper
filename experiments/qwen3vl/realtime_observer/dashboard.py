@@ -25,6 +25,7 @@ PROJECT_ROOT = HERE.parents[2]
 OBSERVER = HERE / "observer.py"
 PYTHON = HERE / ".venv" / "Scripts" / "python.exe"
 CONFIG = Path(os.environ.get("APPDATA", str(Path.home()))) / "DMGhostClipperObserver" / "config.json"
+RECENT_CLIPS_FILE = CONFIG.with_name("recent-clips.json")
 
 BG = "#05070B"
 SIDEBAR = "#080B12"
@@ -39,19 +40,49 @@ RED_DARK = "#641421"
 AMBER = "#F5B942"
 
 CATEGORY_STYLE = {
-    "enemy_downed": ("DOWN  |  INIMIGO DERRUBADO", "#3A2B17", "#F5B942"),
-    "enemy_killed": ("ELIMINATION  |  ELIMINAÇÃO", "#3A1926", "#FF5878"),
-    "elimination": ("ELIMINATION  |  ELIMINAÇÃO", "#3A1926", "#FF5878"),
-    "double_kill": ("DOUBLE KILL  |  DUPLA ELIMINAÇÃO", "#2B2050", "#B59BFF"),
-    "triple_kill": ("TRIPLE KILL  |  TRIPLA ELIMINAÇÃO", "#453219", "#FFD166"),
-    "squad_wipe": ("SQUAD WIPE  |  EQUIPA ELIMINADA", "#123B37", "#54E0C0"),
-    "victory": ("VICTORY  |  VITÓRIA", "#153D2B", "#65E59A"),
+    "enemy_downed": ("DOWNED", "#2A2117", "#F5B942"),
+    "enemy_killed": ("ELIMINATION", "#32121D", "#FF5878"),
+    "elimination": ("ELIMINATION", "#32121D", "#FF5878"),
+    "double_kill": ("DOUBLE KILL", "#2B1740", "#C29BFF"),
+    "triple_kill": ("TRIPLE KILL", "#3A2615", "#FFD166"),
+    "squad_wipe": ("SQUAD WIPE", "#123B37", "#54E0C0"),
+    "victory": ("VICTORY", "#153D2B", "#65E59A"),
     "headshot_elimination": ("HEADSHOT", "#16374A", "#68C8FF"),
     "headshot": ("HEADSHOT", "#16374A", "#68C8FF"),
-    "combat_highlight": ("COMBATE", "#1B3150", "#78B9FF"),
-    "other_highlight": ("MOMENTO DETETADO", "#24334A", "#B6C7DB"),
-    "unknown": ("EVENTO POR CLASSIFICAR", "#24334A", "#B6C7DB"),
+    "combat_highlight": ("COMBAT", "#172E45", "#78B9FF"),
+    "other_highlight": ("HIGHLIGHT", "#202B3A", "#B6C7DB"),
+    "unknown": ("MOMENT", "#24202A", "#B6C7DB"),
 }
+
+EVENT_PRESENTATION = {
+    "enemy_downed": ("DOWNED", "☠", "DOWN", "#2A2117", "#F5B942"),
+    "enemy_killed": ("ELIMINATION", "☠", "KILL", "#32121D", "#FF5878"),
+    "elimination": ("ELIMINATION", "☠", "KILL", "#32121D", "#FF5878"),
+    "double_kill": ("DOUBLE KILL", "☠×2", "2 KILLS", "#2B1740", "#C29BFF"),
+    "triple_kill": ("TRIPLE KILL", "☠×3", "3 KILLS", "#3A2615", "#FFD166"),
+    "squad_wipe": ("SQUAD WIPE", "☠×4", "SQUAD", "#123B37", "#54E0C0"),
+    "victory": ("VICTORY", "♛", "WIN", "#153D2B", "#65E59A"),
+    "headshot_elimination": ("HEADSHOT", "☠", "HEADSHOT", "#16374A", "#68C8FF"),
+    "headshot": ("HEADSHOT", "☠", "HEADSHOT", "#16374A", "#68C8FF"),
+    "combat_highlight": ("COMBAT", "✦", "COMBAT", "#172E45", "#78B9FF"),
+    "other_highlight": ("HIGHLIGHT", "✦", "MOMENT", "#202B3A", "#B6C7DB"),
+    "unknown": ("MOMENT", "?", "AI", "#24202A", "#B6C7DB"),
+}
+
+CLIP_CATEGORY_LABELS = {
+    "squad_wipe": "SQUAD WIPE",
+    "triple_kill": "TRIPLE KILL",
+    "double_kill": "DOUBLE KILL",
+    "elimination": "ELIMINATION",
+    "headshot": "HEADSHOT",
+    "victory": "VICTORY",
+    "intense_combat": "COMBAT",
+    "enemy_downed": "DOWNED",
+    "other": "HIGHLIGHT",
+    "unknown": "HIGHLIGHT",
+}
+VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".m4v", ".ts", ".avi"}
+MAX_RECENT_CLIPS = 12
 
 
 VIDEO_SOURCE_KIND_LABELS = {
@@ -80,6 +111,75 @@ def format_source_options(inputs: list[dict]) -> list[dict[str, str]]:
             "kind": kind,
         })
     return sorted(options, key=lambda item: item["label"].casefold())
+
+
+def event_display_label(category: str) -> str:
+    """Return only the short event name shown in the recent-events panel."""
+    return EVENT_PRESENTATION.get(str(category or "unknown").lower(), EVENT_PRESENTATION["unknown"])[0]
+
+
+def clip_display_label(value: str | Path) -> str:
+    """Read the highlight category from the generated filename, not its AI explanation."""
+    stem = Path(str(value)).stem.lower()
+    wrapped = f"_{stem}_"
+    for category in sorted(CLIP_CATEGORY_LABELS, key=len, reverse=True):
+        if f"_{category}_" in wrapped:
+            return CLIP_CATEGORY_LABELS[category]
+    return "HIGHLIGHT"
+
+
+def merge_recent_clip_paths(
+    existing: list[str] | None,
+    incoming: list[str] | None,
+    limit: int = MAX_RECENT_CLIPS,
+) -> list[str]:
+    """Put new existing video files first, remove duplicates and cap the shelf."""
+    merged: list[str] = []
+    seen: set[str] = set()
+    for raw in [*(incoming or []), *(existing or [])]:
+        value = str(raw or "").strip()
+        if not value:
+            continue
+        path = Path(os.path.expandvars(value)).expanduser()
+        if path.suffix.lower() not in VIDEO_EXTENSIONS or not path.is_file():
+            continue
+        try:
+            resolved = str(path.resolve())
+        except OSError:
+            resolved = str(path)
+        key = os.path.normcase(resolved)
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(resolved)
+        if len(merged) >= max(1, int(limit)):
+            break
+    return merged
+
+
+def load_recent_clip_paths(path: Path, limit: int = MAX_RECENT_CLIPS) -> list[str]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return []
+    if not isinstance(payload, list):
+        return []
+    return merge_recent_clip_paths(None, [str(item) for item in payload], limit)
+
+
+def save_recent_clip_paths(path: Path, clip_paths: list[str]) -> None:
+    paths = merge_recent_clip_paths(None, clip_paths)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        temporary.write_text(
+            json.dumps(paths, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(temporary, path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
 
 
 def next_recording_mode(current: str, clicked: str) -> str:
@@ -165,8 +265,8 @@ class ObserverDashboard:
         self.root.withdraw()
         self.root.title("DMGhostPT | Observer Control")
         self.root.configure(bg=BG)
-        self.root.geometry("1480x900")
-        self.root.minsize(1120, 760)
+        self.root.geometry("1480x930")
+        self.root.minsize(1180, 820)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
         self.messages: queue.Queue = queue.Queue()
@@ -200,8 +300,12 @@ class ObserverDashboard:
         }
         self.detection_count_labels: dict[str, tk.Label] = {}
         self.detection_bars: dict[str, tuple[tk.Canvas, int]] = {}
-        self.stat_labels: dict[str, tk.Label] = {}
         self.event_counter = 0
+        self.recent_clips = load_recent_clip_paths(RECENT_CLIPS_FILE)
+        self.clip_canvas: tk.Canvas | None = None
+        self.clip_inner: tk.Frame | None = None
+        self.clip_window: int | None = None
+        self.clip_count_label: tk.Label | None = None
         self.recording_mode = "backtrack"
         self.backtrack_auto_start: bool | None = None
         self.backtrack_auto_start_source = ""
@@ -216,6 +320,7 @@ class ObserverDashboard:
         self.recording_folder_label: tk.Label | None = None
 
         self._build_dashboard()
+        self._refresh_recent_clips()
         self._show_password_dialog()
         self.root.after(100, self._poll_messages)
         self.root.after(100, self._update_timer)
@@ -248,16 +353,18 @@ class ObserverDashboard:
         accent = tk.Frame(sidebar, bg=RED, height=2)
         accent.pack(fill="x", pady=(0, 22))
 
-        self._label(sidebar, "MÓDULOS", 8, MUTED, "bold", bg=SIDEBAR).pack(anchor="w", pady=(0, 10))
-        nav = tk.Frame(sidebar, bg=SIDEBAR)
-        nav.pack(fill="x")
-        active = tk.Frame(nav, bg="#351019", highlightthickness=1, highlightbackground=RED, padx=10, pady=11)
-        active.pack(fill="x", pady=(0, 7))
+        self._label(sidebar, "PAINEL ATIVO", 8, MUTED, "bold", bg=SIDEBAR).pack(anchor="w", pady=(0, 10))
+        active = tk.Frame(
+            sidebar, bg="#351019", highlightthickness=1,
+            highlightbackground=RED, padx=10, pady=12,
+        )
+        active.pack(fill="x")
         self._label(active, "⌂   DASHBOARD", 10, TEXT, "bold", bg="#351019").pack(anchor="w")
-        for label in ("◎   MONITORIZAÇÃO", "▣   EVENTOS", "◈   ANÁLISE LOCAL"):
-            item = tk.Frame(nav, bg=SIDEBAR, padx=10, pady=10)
-            item.pack(fill="x")
-            self._label(item, label, 9, MUTED, "bold", bg=SIDEBAR).pack(anchor="w")
+        self._label(
+            sidebar,
+            "Deteção de eventos, controlo Aitum e clips gerados.",
+            8, MUTED, bg=SIDEBAR, wraplength=155, justify="left",
+        ).pack(anchor="w", pady=(12, 0))
 
         spacer = tk.Frame(sidebar, bg=SIDEBAR)
         spacer.pack(fill="both", expand=True)
@@ -273,9 +380,10 @@ class ObserverDashboard:
         head_left.pack(side="left", fill="x", expand=True)
         self._label(head_left, "O B S E R V E R", 21, TEXT, "bold", bg=BG).pack(anchor="w")
         self._label(
-            head_left, "MONITORIZAÇÃO  •  DETEÇÃO  •  CLIPES AUTOMÁTICOS",
+            head_left, "DMGHOSTPT  •  MONITORIZAÇÃO  •  DETEÇÃO  •  CLIPES AUTOMÁTICOS",
             8, MUTED, "bold", bg=BG
         ).pack(anchor="w", pady=(4, 0))
+        tk.Frame(head_left, bg=RED, height=2, width=220).pack(anchor="w", pady=(8, 0))
 
         self.stop_button = tk.Button(
             header,
@@ -301,6 +409,10 @@ class ObserverDashboard:
         source_controls = tk.Frame(header, bg=BG)
         source_controls.pack(side="right", padx=(0, 12), pady=(7, 0))
         source_style = ttk.Style(self.root)
+        try:
+            source_style.theme_use("clam")
+        except tk.TclError:
+            pass
         source_style.configure(
             "ActiveSource.TCombobox",
             fieldbackground="#0A1423",
@@ -346,25 +458,25 @@ class ObserverDashboard:
         for index, (key, title, subtitle) in enumerate(status_specs):
             status_row.grid_columnconfigure(index, weight=1, uniform="status")
             card = tk.Frame(
-                status_row, bg=PANEL, padx=14, pady=12,
-                highlightthickness=1, highlightbackground=BORDER,
+                status_row, bg="#0B1019", padx=14, pady=12,
+                highlightthickness=1, highlightbackground="#47202A",
             )
             card.grid(row=0, column=index, sticky="nsew", padx=(0 if index == 0 else 8, 0))
-            self._label(card, title, 8, MUTED, "bold", bg=PANEL).pack(anchor="w")
-            value = tk.Frame(card, bg=PANEL)
+            self._label(card, title, 8, MUTED, "bold", bg="#0B1019").pack(anchor="w")
+            value = tk.Frame(card, bg="#0B1019")
             value.pack(fill="x", pady=(7, 2))
             if key == "clips":
-                main = self._label(value, "0", 22, TEXT, "bold", bg=PANEL)
+                main = self._label(value, "0", 22, TEXT, "bold", bg="#0B1019")
                 main.pack(side="left")
-                dot = self._label(value, "●", 12, MUTED, "bold", bg=PANEL)
+                dot = self._label(value, "●", 12, MUTED, "bold", bg="#0B1019")
                 dot.pack(side="right", pady=(5, 0))
-                detail = self._label(card, subtitle, 8, MUTED, bg=PANEL)
+                detail = self._label(card, subtitle, 8, MUTED, bg="#0B1019")
             else:
-                dot = self._label(value, "●", 13, "#596579", "bold", bg=PANEL)
+                dot = self._label(value, "●", 13, "#596579", "bold", bg="#0B1019")
                 dot.pack(side="left", padx=(0, 8))
-                main = self._label(value, "A AGUARDAR", 12, MUTED, "bold", bg=PANEL)
+                main = self._label(value, "A AGUARDAR", 12, MUTED, "bold", bg="#0B1019")
                 main.pack(side="left")
-                detail = self._label(card, subtitle, 8, MUTED, bg=PANEL)
+                detail = self._label(card, subtitle, 8, MUTED, bg="#0B1019")
             detail.pack(anchor="w", pady=(3, 0))
             self.status_widgets[key] = (dot, main, detail)
 
@@ -390,7 +502,7 @@ class ObserverDashboard:
         )
         for key, label in detection_specs:
             row = tk.Frame(detection, bg=PANEL)
-            row.pack(fill="x", pady=(0, 15))
+            row.pack(fill="x", pady=(0, 11))
             top = tk.Frame(row, bg=PANEL)
             top.pack(fill="x")
             self._label(top, label, 9, TEXT, "bold", bg=PANEL).pack(side="left")
@@ -404,8 +516,8 @@ class ObserverDashboard:
 
         detection_note = self._label(
             detection,
-            "Os indicadores são contagens desta sessão do Observer.",
-            8, MUTED, bg=PANEL, wraplength=210, justify="left",
+            "CONTAGEM DESTA SESSÃO",
+            7, RED, "bold", bg=PANEL,
         )
         detection_note.pack(anchor="w", side="bottom", pady=(12, 0))
 
@@ -416,7 +528,7 @@ class ObserverDashboard:
         center.pack(side="left", fill="both", expand=True, padx=(0, 10))
         self._label(center, "NÚCLEO DE MONITORIZAÇÃO", 9, MUTED, "bold", bg=PANEL).pack(anchor="n")
 
-        orb = tk.Canvas(center, height=245, bg=PANEL, highlightthickness=0, bd=0)
+        orb = tk.Canvas(center, height=205, bg=PANEL, highlightthickness=0, bd=0)
         orb.pack(fill="x", pady=(4, 0))
         self.center_status = tk.Label(
             orb, text="À AGUARDAR", bg=PANEL, fg=AMBER,
@@ -426,7 +538,7 @@ class ObserverDashboard:
 
         # Recording selection is visible here. Backtrack is active in this version;
         # full-match recording is shown transparently as the next integration.
-        mode_box = tk.Frame(center, bg=PANEL_ALT, padx=12, pady=10, highlightthickness=1, highlightbackground="#39465A")
+        mode_box = tk.Frame(center, bg="#111722", padx=12, pady=10, highlightthickness=1, highlightbackground="#6A2331")
         mode_box.pack(fill="x", pady=(0, 10))
         self._label(mode_box, "MODO DE GRAVAÇÃO", 8, MUTED, "bold", bg=PANEL_ALT).pack(anchor="w")
         mode_row = tk.Frame(mode_box, bg=PANEL_ALT)
@@ -489,27 +601,27 @@ class ObserverDashboard:
         ).pack(side="left", fill="x", expand=True, padx=(5, 0))
 
         timer_card = tk.Frame(
-            center, bg="#161D29", padx=13, pady=10,
-            highlightthickness=1, highlightbackground="#39465A",
+            center, bg="#111722", padx=13, pady=9,
+            highlightthickness=1, highlightbackground="#3B2730",
         )
         timer_card.pack(fill="x")
-        timer_top = tk.Frame(timer_card, bg="#161D29")
+        timer_top = tk.Frame(timer_card, bg="#111722")
         timer_top.pack(fill="x")
-        timer_left = tk.Frame(timer_top, bg="#161D29")
+        timer_left = tk.Frame(timer_top, bg="#111722")
         timer_left.pack(side="left", fill="x", expand=True)
         self.timer_title = self._label(
             timer_left, "PRÓXIMO CLIP  /  JANELA DE SILÊNCIO",
-            8, MUTED, "bold", bg="#161D29",
+            8, MUTED, "bold", bg="#111722",
         )
         self.timer_title.pack(anchor="w")
-        self.timer_caption = self._label(timer_left, "À espera do primeiro evento", 9, TEXT, bg="#161D29")
+        self.timer_caption = self._label(timer_left, "À espera do primeiro evento", 9, TEXT, bg="#111722")
         self.timer_caption.pack(anchor="w", pady=(4, 0))
-        self.timer_value = self._label(timer_top, "—", 26, TEXT, "bold", bg="#161D29")
+        self.timer_value = self._label(timer_top, "—", 25, TEXT, "bold", bg="#111722")
         self.timer_value.pack(side="right", padx=(10, 2))
         self._label(
             timer_card,
             "Cada novo evento confirmado reinicia a janela antes do pedido único ao Aitum.",
-            7, MUTED, bg="#161D29",
+            7, MUTED, bg="#111722",
         ).pack(anchor="w", pady=(7, 0))
 
         recent = tk.Frame(
@@ -544,23 +656,42 @@ class ObserverDashboard:
         )
         self.feed_canvas.bind_all("<MouseWheel>", self._mousewheel)
 
-        # Session statistics strip.
-        stats = tk.Frame(content, bg=BG)
-        stats.pack(fill="x", pady=(12, 0))
-        stat_specs = (
-            ("events", "EVENTOS", "0"),
-            ("kills", "ELIMINAÇÕES", "0"),
-            ("double_kills", "DOUBLE KILLS", "0"),
-            ("clips", "CLIPS SOLICITADOS", "0"),
+        # Generated clips shelf. Only real paths returned by the local analyser are shown.
+        clips_panel = tk.Frame(
+            content, bg="#0B1019", padx=13, pady=10,
+            highlightthickness=1, highlightbackground="#5B202E",
         )
-        for index, (key, label, initial) in enumerate(stat_specs):
-            stats.grid_columnconfigure(index, weight=1, uniform="metrics")
-            tile = tk.Frame(stats, bg=PANEL, padx=13, pady=10, highlightthickness=1, highlightbackground=BORDER)
-            tile.grid(row=0, column=index, sticky="nsew", padx=(0 if index == 0 else 8, 0))
-            self._label(tile, label, 8, MUTED, "bold", bg=PANEL).pack(anchor="w")
-            value = self._label(tile, initial, 21, TEXT, "bold", bg=PANEL)
-            value.pack(anchor="w", pady=(3, 0))
-            self.stat_labels[key] = value
+        clips_panel.pack(fill="x", pady=(12, 0))
+        clips_header = tk.Frame(clips_panel, bg="#0B1019")
+        clips_header.pack(fill="x", pady=(0, 7))
+        self._label(
+            clips_header, "▣  CLIPES GERADOS RECENTEMENTE",
+            9, TEXT, "bold", bg="#0B1019",
+        ).pack(side="left")
+        self.clip_count_label = self._label(
+            clips_header, "0 vídeos", 8, MUTED, bg="#0B1019",
+        )
+        self.clip_count_label.pack(side="right")
+        tk.Frame(clips_panel, bg=RED, height=2).pack(fill="x", pady=(0, 7))
+        self.clip_canvas = tk.Canvas(
+            clips_panel, height=88, bg="#0B1019", highlightthickness=0, bd=0,
+        )
+        clip_scroll = tk.Scrollbar(
+            clips_panel, orient="horizontal", command=self.clip_canvas.xview,
+        )
+        self.clip_canvas.configure(xscrollcommand=clip_scroll.set)
+        self.clip_canvas.pack(fill="x", expand=False)
+        clip_scroll.pack(fill="x", pady=(3, 0))
+        self.clip_inner = tk.Frame(self.clip_canvas, bg="#0B1019")
+        self.clip_window = self.clip_canvas.create_window(
+            (0, 0), window=self.clip_inner, anchor="nw",
+        )
+        self.clip_inner.bind(
+            "<Configure>",
+            lambda _event: self.clip_canvas.configure(
+                scrollregion=self.clip_canvas.bbox("all")
+            ),
+        )
 
         footer = tk.Frame(content, bg=BG)
         footer.pack(fill="x", pady=(12, 0))
@@ -573,10 +704,10 @@ class ObserverDashboard:
     def _draw_observer_orb(self, event) -> None:
         canvas = event.widget
         canvas.delete("all")
-        cx, cy = max(150, event.width / 2), 119
+        cx, cy = max(115, event.width / 2), 100
         for radius, color, width in (
-            (94, "#4D1722", 2), (84, RED, 3), (72, "#8E1B2B", 1),
-            (58, "#44202A", 2), (43, "#263244", 1),
+            (88, "#4D1722", 2), (80, RED, 3), (68, "#8E1B2B", 1),
+            (55, "#44202A", 2), (41, "#263244", 1),
         ):
             canvas.create_oval(
                 cx-radius, cy-radius, cx+radius, cy+radius,
@@ -584,8 +715,8 @@ class ObserverDashboard:
             )
         for angle in range(0, 360, 15):
             radians = math.radians(angle)
-            outer = 108 if angle % 45 == 0 else 103
-            x1, y1 = cx + 99 * math.cos(radians), cy + 99 * math.sin(radians)
+            outer = 101 if angle % 45 == 0 else 96
+            x1, y1 = cx + 93 * math.cos(radians), cy + 93 * math.sin(radians)
             x2, y2 = cx + outer * math.cos(radians), cy + outer * math.sin(radians)
             canvas.create_line(
                 x1, y1, x2, y2,
@@ -784,6 +915,114 @@ class ObserverDashboard:
             self.feed_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
         except tk.TclError:
             pass
+
+    def _refresh_recent_clips(self) -> None:
+        if self.clip_inner is None:
+            return
+        for child in self.clip_inner.winfo_children():
+            child.destroy()
+
+        self.recent_clips = merge_recent_clip_paths(self.recent_clips, [])
+        if self.clip_count_label is not None:
+            count = len(self.recent_clips)
+            self.clip_count_label.configure(
+                text=f"{count} vídeo(s)" if count != 1 else "1 vídeo"
+            )
+
+        if not self.recent_clips:
+            placeholder = tk.Frame(
+                self.clip_inner, bg="#111722", padx=16, pady=12,
+                highlightthickness=1, highlightbackground="#263244",
+            )
+            placeholder.pack(side="left", fill="y", padx=(0, 8))
+            self._label(
+                placeholder,
+                "À espera dos primeiros clips individuais gerados pela análise IA.",
+                8, MUTED, bg="#111722",
+            ).pack(anchor="w")
+            return
+
+        for clip_path in self.recent_clips:
+            path = Path(clip_path)
+            title = clip_display_label(path)
+            tile = tk.Frame(
+                self.clip_inner, bg="#151B27", width=236, height=76,
+                padx=8, pady=7, highlightthickness=1,
+                highlightbackground="#572231",
+            )
+            tile.pack(side="left", padx=(0, 8), pady=1)
+            tile.pack_propagate(False)
+
+            emblem = tk.Canvas(
+                tile, width=56, height=58, bg="#25101A",
+                highlightthickness=1, highlightbackground=RED, bd=0,
+            )
+            emblem.pack(side="left", padx=(0, 9))
+            emblem.create_text(
+                28, 23, text="☠", fill="#FFE8ED",
+                font=("Segoe UI Symbol", 22, "bold"),
+            )
+            emblem.create_text(
+                28, 46, text="MP4", fill=RED,
+                font=("Segoe UI", 8, "bold"),
+            )
+
+            details = tk.Frame(tile, bg="#151B27")
+            details.pack(side="left", fill="both", expand=True)
+            self._label(
+                details, title, 9, "#FF7188", "bold", bg="#151B27",
+            ).pack(anchor="w")
+            filename = path.name
+            self._label(
+                details, filename, 7, MUTED, bg="#151B27",
+                wraplength=145, justify="left",
+            ).pack(anchor="w", pady=(2, 4))
+            tk.Button(
+                details,
+                text="▶  ABRIR VÍDEO",
+                command=lambda selected=clip_path: self._open_recent_clip(selected),
+                bg="#641421", fg="#FFE9EC",
+                activebackground=RED, activeforeground="white",
+                relief="flat", bd=0, padx=8, pady=3,
+                font=("Segoe UI", 7, "bold"), cursor="hand2",
+            ).pack(anchor="w")
+
+        if self.clip_canvas is not None:
+            self.clip_canvas.update_idletasks()
+            self.clip_canvas.configure(scrollregion=self.clip_canvas.bbox("all"))
+
+    def _add_recent_clips(self, clip_paths: list[str] | None) -> list[str]:
+        previous = set(self.recent_clips)
+        self.recent_clips = merge_recent_clip_paths(self.recent_clips, clip_paths or [])
+        added = [path for path in self.recent_clips if path not in previous]
+        try:
+            save_recent_clip_paths(RECENT_CLIPS_FILE, self.recent_clips)
+        except OSError as exc:
+            self._set_log(f"Os vídeos foram gerados, mas não foi possível guardar a lista: {exc}", AMBER)
+        self._refresh_recent_clips()
+        return added
+
+    def _open_recent_clip(self, clip_path: str) -> None:
+        path = Path(clip_path)
+        if not path.is_file():
+            self.recent_clips = [item for item in self.recent_clips if item != clip_path]
+            try:
+                save_recent_clip_paths(RECENT_CLIPS_FILE, self.recent_clips)
+            except OSError:
+                pass
+            self._refresh_recent_clips()
+            self._set_log("Este vídeo já não está na localização guardada.", RED)
+            return
+        try:
+            if hasattr(os, "startfile"):
+                os.startfile(str(path))  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(path)])
+            else:
+                subprocess.Popen(["xdg-open", str(path)])
+            self._set_log(f"A abrir vídeo: {path.name}", GREEN)
+        except OSError as exc:
+            self._set_log(f"Não foi possível abrir '{path.name}': {exc}", RED)
 
     def _show_password_dialog(self) -> None:
         dialog = tk.Toplevel(self.root)
@@ -1286,7 +1525,6 @@ class ObserverDashboard:
                 if payload.get("accepted") is True:
                     self.clip_count += 1
                     self._set_clip_count()
-                    self.stat_labels["clips"].configure(text=str(self.clip_count))
                     self._clear_batch()
                     self._set_log(
                         f"Pedido de clip aceite pelo Aitum ({payload.get('event_count', 1)} evento(s)).",
@@ -1368,13 +1606,15 @@ class ObserverDashboard:
                     )
                     self.timer_value.configure(text="OK", fg=GREEN)
                     clip_files = payload.get("clip_files") or []
+                    added_clips = self._add_recent_clips(
+                        [str(path) for path in clip_files if isinstance(path, str)]
+                    )
                     created = len(clip_files)
                     self.clip_count += created
                     self._set_clip_count()
-                    self.stat_labels["clips"].configure(text=str(self.clip_count))
                     self._set_log(
-                        f"Análise concluída: {created} clips individuais criados. "
-                        f"Saída: {payload.get('output_dir', '')}",
+                        f"Análise concluída: {created} clips individuais criados "
+                        f"({len(added_clips)} atalhos novos no painel).",
                         GREEN,
                     )
                 elif status == "failed":
@@ -1448,7 +1688,7 @@ class ObserverDashboard:
         dot, main, detail = self.status_widgets["clips"]
         main.configure(text=str(self.clip_count), fg=TEXT)
         dot.configure(fg=GREEN)
-        detail.configure(text="Clips guardados / gerados")
+        detail.configure(text="Clips analisados / gerados")
 
     def _set_batch(self, payload: dict) -> None:
         remaining = max(0.0, float(payload.get("remaining_seconds", 10.0)))
@@ -1481,7 +1721,6 @@ class ObserverDashboard:
     def _add_event(self, payload: dict) -> None:
         category = str(payload.get("category", "unknown")).lower()
         self.event_counter += 1
-        self.stat_labels["events"].configure(text=str(self.event_counter))
         if category in {"elimination", "enemy_killed", "headshot", "headshot_elimination"}:
             self.detection_counts["kills"] += 1
         elif category == "double_kill":
@@ -1492,29 +1731,61 @@ class ObserverDashboard:
             self.detection_counts["squad_wipes"] += 1
         elif category in {"combat_highlight", "other_highlight"}:
             self.detection_counts["intense"] += 1
-        self.stat_labels["kills"].configure(text=str(self.detection_counts["kills"]))
-        self.stat_labels["double_kills"].configure(text=str(self.detection_counts["double_kills"]))
         self._update_detection_metrics()
-        title, card_bg, accent = CATEGORY_STYLE.get(category, CATEGORY_STYLE["unknown"])
+
+        title, glyph, stamp, card_bg, accent = EVENT_PRESENTATION.get(
+            category, EVENT_PRESENTATION["unknown"]
+        )
         decision = str(payload.get("decision", "uncertain")).lower()
         if decision == "ignore":
-            title = "EVENTO IGNORADO  |  " + title
-            accent = MUTED
+            state_text, state_color = "DESCARTADO", MUTED
         elif decision == "uncertain":
-            title = "EVENTO INCERTO  |  " + title
-            accent = AMBER
+            state_text, state_color = "A REVER", AMBER
+        else:
+            state_text, state_color = "CONFIRMADO", GREEN
 
-        card = tk.Frame(self.feed_inner, bg=card_bg, padx=14, pady=11, highlightthickness=1, highlightbackground=accent)
-        card.pack(fill="x", pady=(0, 9))
-        top = tk.Frame(card, bg=card_bg)
-        top.pack(fill="x")
-        self._label(top, title, 11, accent, "bold", bg=card_bg).pack(side="left")
         timestamp = datetime.now().strftime("%H:%M:%S")
-        self._label(top, timestamp, 8, MUTED, bg=card_bg).pack(side="right")
-        summary = str(payload.get("summary") or payload.get("decision") or "Evento detetado.")
-        self._label(card, summary, 9, TEXT, bg=card_bg, wraplength=270, justify="left").pack(anchor="w", pady=(7, 4))
-        meta = f"{payload.get('source', 'HUD')}  •  {payload.get('event_id', '')}"
-        self._label(card, meta, 8, MUTED, bg=card_bg).pack(anchor="w")
+        observed_at = str(payload.get("observed_at") or "")
+        if observed_at:
+            try:
+                timestamp = datetime.fromisoformat(
+                    observed_at.replace("Z", "+00:00")
+                ).astimezone().strftime("%H:%M:%S")
+            except ValueError:
+                pass
+
+        card = tk.Frame(
+            self.feed_inner, bg="#111722", padx=8, pady=8,
+            highlightthickness=1, highlightbackground=accent,
+        )
+        card.pack(fill="x", pady=(0, 8))
+
+        icon_tile = tk.Canvas(
+            card, width=64, height=62, bg=card_bg,
+            highlightthickness=1, highlightbackground=accent, bd=0,
+        )
+        icon_tile.pack(side="left", padx=(0, 10))
+        icon_tile.create_text(
+            32, 23, text=glyph, fill="#F6F7FB",
+            font=("Segoe UI Symbol", 20, "bold"),
+        )
+        icon_tile.create_text(
+            32, 48, text=stamp, fill=accent,
+            font=("Segoe UI", 7, "bold"),
+        )
+
+        details = tk.Frame(card, bg="#111722")
+        details.pack(side="left", fill="both", expand=True)
+        self._label(
+            details, title, 10, accent, "bold", bg="#111722",
+        ).pack(anchor="w")
+        self._label(
+            details, timestamp, 8, MUTED, bg="#111722",
+        ).pack(anchor="w", pady=(3, 1))
+        self._label(
+            details, state_text, 7, state_color, "bold", bg="#111722",
+        ).pack(anchor="w")
+
         children = self.feed_inner.winfo_children()
         while len(children) > 30:
             children[0].destroy()

@@ -84,6 +84,8 @@ A configuração inicial continua a ser feita uma vez:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\realtime_observer\configure.ps1'
 ```
 
+O dashboard apresenta os estados do Observer/Aitum, as contagens da sessão, os eventos recentes por categoria e uma faixa inferior com os MP4 individuais gerados pela análise IA. Os cartões de evento mostram apenas o nome curto (por exemplo ELIMINATION, DOUBLE KILL, SQUAD WIPE ou VICTORY), sem a explicação completa produzida pela IA. Os vídeos individuais concluídos ficam guardados como atalhos clicáveis no painel; os caminhos válidos são mantidos entre sessões em %APPDATA%\DMGhostClipperObserver\recent-clips.json.
+
 A seleção da fonte pode ser alterada em cada arranque pelo próprio dashboard:
 
 1. Abre `INICIAR_DMGHOST_OBSERVER.bat`.
