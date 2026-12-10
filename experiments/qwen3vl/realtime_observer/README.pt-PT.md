@@ -92,7 +92,7 @@ A seleção da fonte pode ser alterada em cada arranque pelo próprio dashboard:
 
 Para jogar no PC, escolhe normalmente `Game Capture` (`game_capture`). Para a PS5, escolhe a fonte da capturadora — normalmente `Dispositivo de captura de vídeo` (`dshow_input`). Não escolhas a cena completa com webcam, alertas ou overlays, a menos que seja isso que pretendes analisar.
 
-Antes de iniciar, o dashboard confirma que a fonte continua disponível e que o OBS devolve uma imagem válida. A escolha fica guardada em %APPDATA%\DMGhostClipperObserver\config.json e aparece no dashboard durante a sessão. A password nunca é guardada. Para mudar de fonte durante uma sessão, pára e volta a iniciar o Observer, escolhendo a outra fonte no arranque.
+Antes de iniciar, o dashboard confirma que a fonte continua disponível e que o OBS devolve uma imagem válida. A escolha fica guardada em %APPDATA%\DMGhostClipperObserver\config.json e aparece no dashboard durante a sessão. A password nunca é guardada. **Também podes mudar de fonte com o Observer já em execução:** escolhe a nova entrada no seletor **FONTE OBS** do cabeçalho e carrega em **APLICAR FONTE**. O Observer valida a imagem e começa a analisar a nova fonte na captura seguinte, sem reiniciar o processo. A alteração muda apenas a imagem analisada pelo Observer; não altera cenas, fontes, Backtrack nem a gravação da canvas vertical do Aitum.
 
 ## Diagnóstico antes de jogar
 

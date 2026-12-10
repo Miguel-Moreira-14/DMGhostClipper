@@ -21,6 +21,8 @@ from observer import (
     clip_batch_is_ready,
     finalize_candidate,
     capture_ocr,
+    validate_obs_source,
+    read_recording_control,
     log_ocr_debug_sample,
     log_full_mode_live_event,
     set_aitum_backtrack_state,
@@ -512,6 +514,56 @@ class RealtimeObserverTests(unittest.TestCase):
         self.assertEqual(dimensions, (1600, 900))
         self.assertTrue(worker.payload["details"])
         self.assertEqual(image_data, jpeg)
+
+    def test_read_recording_control_preserves_off_mode_and_source_name(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as folder:
+            control_path = Path(folder) / ".recording-mode.json"
+            control_path.write_text(
+                json.dumps({
+                    "mode": "off",
+                    "source_name": "PS5 Capture",
+                    "command_id": "source-switch",
+                }),
+                encoding="utf-8",
+            )
+            control = read_recording_control(control_path)
+
+        self.assertEqual(control["mode"], "off")
+        self.assertEqual(control["source_name"], "PS5 Capture")
+        self.assertEqual(control["command_id"], "source-switch")
+
+    def test_validate_obs_source_checks_available_input_and_image(self):
+        from io import BytesIO
+        from PIL import Image
+
+        buffer = BytesIO()
+        Image.new("RGB", (1920, 1080), "black").save(buffer, format="JPEG")
+        jpeg = buffer.getvalue()
+
+        class FakeObs:
+            def get_inputs(self):
+                return [
+                    {"inputName": "Warzone", "inputKind": "game_capture"},
+                    {"inputName": "PS5 Capture", "inputKind": "dshow_input"},
+                ]
+
+            def get_source_screenshot(self, source_name, width, height, quality):
+                self.selected = (source_name, width, height, quality)
+                return jpeg
+
+        obs = FakeObs()
+        dimensions = validate_obs_source(
+            obs,
+            "PS5 Capture",
+            {"image_width": 1600, "image_height": 900, "image_quality": 90},
+        )
+        self.assertEqual(dimensions, (1920, 1080))
+        self.assertEqual(obs.selected, ("PS5 Capture", 1600, 900, 90))
+        with self.assertRaisesRegex(RuntimeError, "já não existe"):
+            validate_obs_source(obs, "Missing", {"image_width": 1600})
 
     def test_ocr_debug_logs_only_changed_nonempty_text(self):
         import tempfile

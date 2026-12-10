@@ -667,6 +667,37 @@ def test_ocr_image_processing(worker: WindowsOCR) -> dict[str, Any]:
     return result
 
 
+def validate_obs_source(
+    obs: ObsWebSocket,
+    source_name: str,
+    capture_config: dict[str, Any],
+    inputs: list[dict[str, Any]] | None = None,
+) -> tuple[int, int]:
+    """Ensure the OBS input exists and currently returns a decodable image."""
+    source_name = str(source_name or "").strip()
+    if not source_name:
+        raise ValueError("O nome da fonte OBS não pode ficar vazio.")
+    if inputs is None:
+        inputs = obs.get_inputs()
+    available_names = {
+        str(item.get("inputName") or "")
+        for item in inputs
+        if isinstance(item, dict)
+    }
+    if source_name not in available_names:
+        raise RuntimeError(f"A fonte '{source_name}' já não existe no OBS.")
+    image_data = obs.get_source_screenshot(
+        source_name,
+        int(capture_config.get("image_width", 1600)),
+        int(capture_config.get("image_height", 900)),
+        int(capture_config.get("image_quality", 90)),
+    )
+    dimensions = image_dimensions(image_data)
+    if dimensions[0] < 2 or dimensions[1] < 2:
+        raise RuntimeError("O OBS devolveu uma imagem sem dimensões válidas.")
+    return dimensions
+
+
 def capture_ocr(
     obs: ObsWebSocket,
     worker: WindowsOCR,
@@ -1074,7 +1105,7 @@ def read_recording_control(path: Path) -> dict[str, Any]:
     if not isinstance(payload, dict):
         return {}
     mode = payload.get("mode")
-    if mode not in {"backtrack", "full"}:
+    if mode not in {"off", "backtrack", "full"}:
         payload["mode"] = "backtrack"
     return payload
 
@@ -1547,12 +1578,47 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
         emit_dashboard("DASHBOARD_STATUS", payload)
 
     def apply_recording_control(control: dict[str, Any]) -> None:
-        nonlocal recording_mode, pending_recording_mode, recording_directory, recording_directory_source
+        nonlocal source_name, recording_mode, pending_recording_mode, recording_directory, recording_directory_source
         nonlocal last_mode_command_id, scheduled_save, active_candidate, mode_generation, backtrack_active
         command_id = str(control.get("command_id") or "")
         if not command_id or command_id == last_mode_command_id:
             return
         last_mode_command_id = command_id
+
+        requested_source = str(control.get("source_name") or "").strip()
+        if requested_source and requested_source != source_name:
+            try:
+                source_width, source_height = validate_obs_source(
+                    obs,
+                    requested_source,
+                    config["capture"],
+                )
+                previous_source = source_name
+                source_name = requested_source
+                frame_history.clear()
+                active_candidate = None
+                scheduled_save = None
+                mode_generation += 1
+                emit_dashboard("DASHBOARD_BATCH", {"clear": True})
+                emit_dashboard("DASHBOARD_SOURCE", {
+                    "status": "changed",
+                    "source_name": source_name,
+                    "previous_source": previous_source,
+                    "width": source_width,
+                    "height": source_height,
+                })
+                print(
+                    f"[FONTE] Análise alterada de '{previous_source}' para '{source_name}' "
+                    f"({source_width}x{source_height}).",
+                    flush=True,
+                )
+            except Exception as exc:
+                emit_dashboard("DASHBOARD_SOURCE", {
+                    "status": "error",
+                    "source_name": source_name,
+                    "error": f"Não foi possível mudar para '{requested_source}': {exc}",
+                })
+                print(f"[FONTE] Falha ao mudar para '{requested_source}': {exc}", flush=True)
 
         requested_directory = str(control.get("recording_directory") or "").strip()
         if requested_directory:
@@ -1691,15 +1757,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
         obs.connect()
         version = obs.get_version()
         inputs = obs.get_inputs()
-        if source_name not in {str(x.get("inputName")) for x in inputs}:
-            raise RuntimeError(f"Fonte OBS não encontrada: {source_name}. Executa configure.ps1.")
-        test_frame = obs.get_source_screenshot(
-            source_name,
-            int(config["capture"]["image_width"]),
-            int(config["capture"]["image_height"]),
-            int(config["capture"]["image_quality"]),
-        )
-        dims = image_dimensions(test_frame)
+        dims = validate_obs_source(obs, source_name, config["capture"], inputs=inputs)
         print(
             f"Ligado ao OBS {version.get('obsVersion')}; captura {dims[0]}x{dims[1]}."
         )
@@ -1806,6 +1864,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
         emit_dashboard("DASHBOARD_READY", {
             "observer": True,
             "source_name": source_name,
+            "source_inputs": inputs,
             "aitum_connected": aitum_connected,
             "backtrack": aitum_status_data.get("backtrack") is True,
             "recording": aitum_status_data.get("recording") is True,
@@ -2098,6 +2157,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                         "canvas_height": int(config["aitum"]["canvas_height"]),
                         "recording_mode": recording_mode,
                         "pending_recording_mode": pending_recording_mode,
+                        "source_name": source_name,
                         "backtrack_auto_start": aitum_backtrack_auto_start,
                         "backtrack_auto_start_source": aitum_backtrack_config_source,
                         "recording_directory": str(recording_directory) if recording_directory else "",

@@ -39,6 +39,13 @@ class DashboardProtocolTests(unittest.TestCase):
         self.assertEqual(by_name["PS5 Capture"]["kind"], "dshow_input")
         self.assertIn("capturadora", by_name["PS5 Capture"]["label"])
 
+    def test_source_change_event_is_parsed(self):
+        marker, payload = parse_dashboard_line(
+            '[DASHBOARD_SOURCE] {"status":"changed","source_name":"PS5 Capture"}'
+        )
+        self.assertEqual(marker, "DASHBOARD_SOURCE")
+        self.assertEqual(payload["source_name"], "PS5 Capture")
+
     def test_save_selected_source_preserves_other_config_values(self):
         original = {
             "schema_version": 1,

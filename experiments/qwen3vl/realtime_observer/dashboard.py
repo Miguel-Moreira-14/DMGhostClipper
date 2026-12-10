@@ -145,6 +145,7 @@ def parse_dashboard_line(line: str) -> tuple[str, dict] | None:
         "DASHBOARD_STOPPED",
         "DASHBOARD_MATCH",
         "DASHBOARD_MATCH_ANALYSIS",
+        "DASHBOARD_SOURCE",
     ):
         prefix = f"[{marker}] "
         if line.startswith(prefix):
@@ -179,6 +180,11 @@ class ObserverDashboard:
         self.source_combo: ttk.Combobox | None = None
         self.source_options: dict[str, dict[str, str]] = {}
         self.source_caption: tk.Label | None = None
+        self.active_source_combo: ttk.Combobox | None = None
+        self.active_source_apply_button: tk.Button | None = None
+        self.active_source_options: dict[str, dict[str, str]] = {}
+        self.current_source_name = ""
+        self.pending_source_name: str | None = None
         self.ready = False
         self.close_requested = False
         self.last_start_error = ""
@@ -291,6 +297,42 @@ class ObserverDashboard:
 
         self.source_caption = self._label(header, "FONTE OBS: —", 8, MUTED, bg=BG)
         self.source_caption.pack(side="right", padx=(0, 16), pady=(16, 0))
+
+        source_controls = tk.Frame(header, bg=BG)
+        source_controls.pack(side="right", padx=(0, 12), pady=(7, 0))
+        source_style = ttk.Style(self.root)
+        source_style.configure(
+            "ActiveSource.TCombobox",
+            fieldbackground="#0A1423",
+            background="#0A1423",
+            foreground=TEXT,
+            arrowcolor=TEXT,
+        )
+        self.active_source_combo = ttk.Combobox(
+            source_controls,
+            state="readonly",
+            style="ActiveSource.TCombobox",
+            width=28,
+            font=("Segoe UI", 9),
+        )
+        self.active_source_combo.pack(side="left", ipady=3)
+        self.active_source_apply_button = tk.Button(
+            source_controls,
+            text="APLICAR FONTE",
+            command=self._apply_source_to_running_observer,
+            bg="#243B59",
+            fg="white",
+            activebackground="#345477",
+            activeforeground="white",
+            relief="flat",
+            bd=0,
+            padx=10,
+            pady=7,
+            font=("Segoe UI", 8, "bold"),
+            cursor="hand2",
+            state="disabled",
+        )
+        self.active_source_apply_button.pack(side="left", padx=(6, 0))
 
         # Top status strip.
         status_row = tk.Frame(content, bg=BG)
@@ -554,15 +596,24 @@ class ObserverDashboard:
         canvas.create_text(cx, cy+42, text="OBSERVER", fill=TEXT, font=("Segoe UI", 17, "bold"))
         canvas.create_window(cx, cy+70, window=self.center_status)
 
-    def _write_recording_control(self, action: str = "none") -> None:
+    def _write_recording_control(
+        self,
+        action: str = "none",
+        source_name: str | None = None,
+    ) -> bool:
         if self.mode_file is None:
             self._set_log("O canal de controlo do modo ainda não está disponível.", AMBER)
-            return
+            return False
         payload = {
             "mode": self.pending_recording_mode if self.pending_recording_mode is not None else self.recording_mode,
             "action": action,
             "command_id": uuid.uuid4().hex,
             "recording_directory": self.recording_directory,
+            "source_name": (
+                source_name
+                if source_name is not None
+                else self.pending_source_name or self.current_source_name
+            ),
         }
         temporary = self.mode_file.with_name(self.mode_file.name + ".tmp")
         try:
@@ -572,12 +623,14 @@ class ObserverDashboard:
                 encoding="utf-8",
             )
             os.replace(temporary, self.mode_file)
+            return True
         except OSError as exc:
             self._set_log(f"Não foi possível enviar comando ao Observer: {exc}", RED)
             try:
                 temporary.unlink(missing_ok=True)
             except OSError:
                 pass
+            return False
 
     def _refresh_mode_buttons(self, pending_mode: str | None = None) -> None:
         selected = pending_mode if pending_mode is not None else self.recording_mode
@@ -897,6 +950,79 @@ class ObserverDashboard:
         except Exception as exc:
             self.messages.put(("sources_error", str(exc)))
 
+    def _set_current_source_name(self, source_name: str) -> None:
+        self.current_source_name = str(source_name or "").strip()
+        selected_label = next(
+            (
+                label for label, item in self.active_source_options.items()
+                if item.get("name") == self.current_source_name
+            ),
+            "",
+        )
+        if self.active_source_combo is not None:
+            self.active_source_combo.set(selected_label or self.current_source_name)
+        if self.source_caption is not None:
+            self.source_caption.configure(
+                text=f"FONTE OBS: {self.current_source_name or '—'}"
+            )
+
+    def _apply_live_source_options(self, inputs: list[dict], current_source: str) -> None:
+        options = format_source_options(inputs if isinstance(inputs, list) else [])
+        self.active_source_options = {
+            str(item["label"]): item
+            for item in options
+            if item.get("label") and item.get("name")
+        }
+        labels = list(self.active_source_options)
+        if self.active_source_combo is not None:
+            self.active_source_combo.configure(values=labels)
+        self.pending_source_name = None
+        self._set_current_source_name(current_source)
+        if self.active_source_apply_button is not None:
+            self.active_source_apply_button.configure(
+                state="normal" if labels else "disabled",
+                text="APLICAR FONTE",
+            )
+
+    def _apply_source_to_running_observer(self) -> None:
+        if self.process is None or self.process.poll() is not None:
+            self._set_log("O Observer não está em execução.", AMBER)
+            return
+        if self.active_source_combo is None:
+            self._set_log("O seletor de fonte ainda não está disponível.", AMBER)
+            return
+        selected = self.active_source_options.get(self.active_source_combo.get())
+        if not selected:
+            self._set_log("Escolhe uma fonte de imagem da lista do OBS.", AMBER)
+            return
+        source_name = str(selected.get("name") or "").strip()
+        if not source_name:
+            self._set_log("A fonte selecionada não tem um nome válido.", RED)
+            return
+        if source_name == self.current_source_name:
+            self._set_log(f"O Observer já está a analisar '{source_name}'.", MUTED)
+            return
+
+        self.pending_source_name = source_name
+        if self.active_source_apply_button is not None:
+            self.active_source_apply_button.configure(
+                state="disabled",
+                text="A APLICAR...",
+            )
+        if self._write_recording_control(source_name=source_name):
+            self._set_log(
+                f"A validar e a mudar a análise para '{source_name}'...",
+                AMBER,
+            )
+        else:
+            self.pending_source_name = None
+            self._set_current_source_name(self.current_source_name)
+            if self.active_source_apply_button is not None:
+                self.active_source_apply_button.configure(
+                    state="normal",
+                    text="APLICAR FONTE",
+                )
+
     def _apply_loaded_sources(self, payload: dict) -> None:
         options = payload.get("options") or []
         self.source_options = {
@@ -1101,8 +1227,10 @@ class ObserverDashboard:
                 self._apply_status(payload)
                 self._refresh_mode_buttons()
                 source_name = str(payload.get("source_name") or "")
-                if source_name and self.source_caption is not None:
-                    self.source_caption.configure(text=f"FONTE OBS: {source_name}")
+                self._apply_live_source_options(
+                    payload.get("source_inputs") or [],
+                    source_name,
+                )
                 if self.dialog is not None and self.dialog.winfo_exists():
                     self.dialog.grab_release()
                     self.dialog.destroy()
@@ -1112,6 +1240,41 @@ class ObserverDashboard:
                 self._set_log("Observer iniciado e ligado ao OBS.", GREEN)
             elif event == "DASHBOARD_STATUS":
                 self._apply_status(payload)
+            elif event == "DASHBOARD_SOURCE":
+                source_status = str(payload.get("status") or "")
+                if source_status == "changed":
+                    source_name = str(payload.get("source_name") or "")
+                    self.pending_source_name = None
+                    self._set_current_source_name(source_name)
+                    try:
+                        save_selected_source(CONFIG, source_name)
+                    except Exception as exc:
+                        self._set_log(
+                            f"Fonte alterada para '{source_name}', mas não foi possível guardar a preferência: {exc}",
+                            AMBER,
+                        )
+                    else:
+                        self._set_log(
+                            f"Observer agora analisa '{source_name}'. Backtrack e gravação mantidos.",
+                            GREEN,
+                        )
+                    if self.active_source_apply_button is not None:
+                        self.active_source_apply_button.configure(
+                            state="normal",
+                            text="APLICAR FONTE",
+                        )
+                else:
+                    self.pending_source_name = None
+                    self._set_current_source_name(self.current_source_name)
+                    if self.active_source_apply_button is not None:
+                        self.active_source_apply_button.configure(
+                            state="normal",
+                            text="APLICAR FONTE",
+                        )
+                    self._set_log(
+                        str(payload.get("error") or "Não foi possível mudar a fonte OBS."),
+                        RED,
+                    )
             elif event == "DASHBOARD_EVENT":
                 self._add_event(payload)
             elif event == "DASHBOARD_BATCH":
@@ -1239,6 +1402,9 @@ class ObserverDashboard:
             auto_start = payload.get("backtrack_auto_start")
             self.backtrack_auto_start = auto_start if isinstance(auto_start, bool) else None
             self.backtrack_auto_start_source = str(payload.get("backtrack_auto_start_source") or "")
+        reported_source = str(payload.get("source_name") or "").strip()
+        if reported_source and self.pending_source_name is None and reported_source != self.current_source_name:
+            self._set_current_source_name(reported_source)
         mode = payload.get("recording_mode")
         pending_mode = payload.get("pending_recording_mode")
         if mode in {"off", "backtrack", "full"}:
