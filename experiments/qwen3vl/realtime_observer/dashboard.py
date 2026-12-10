@@ -17,7 +17,7 @@ from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 
-from PIL import Image, ImageOps, ImageTk
+from PIL import Image, ImageTk
 
 from obs_ws import ObsWebSocket
 
@@ -29,7 +29,6 @@ PYTHON = HERE / ".venv" / "Scripts" / "python.exe"
 CONFIG = Path(os.environ.get("APPDATA", str(Path.home()))) / "DMGhostClipperObserver" / "config.json"
 RECENT_CLIPS_FILE = CONFIG.with_name("recent-clips.json")
 EVENT_ICON_FILE = HERE / "assets" / "event-skull.png"
-BANNER_FILE = HERE / "assets" / "observer-banner.webp"
 CLIP_THUMB_CACHE_DIR = CONFIG.parent / "clip-thumbnails"
 
 BG = "#05070B"
@@ -281,32 +280,31 @@ class ObserverDashboard:
         self.event_icon_image: ImageTk.PhotoImage | None = None
         self.core_icon_image: ImageTk.PhotoImage | None = None
         self.clip_placeholder_image: ImageTk.PhotoImage | None = None
-        self.banner_source_image: Image.Image | None = None
-        self.banner_image_tk: ImageTk.PhotoImage | None = None
+        self.hero_icon_image: ImageTk.PhotoImage | None = None
         try:
             with Image.open(EVENT_ICON_FILE) as icon_source:
                 original_icon = icon_source.convert("RGBA")
                 self.event_icon_image = ImageTk.PhotoImage(
-                    original_icon.resize((46, 46), Image.Resampling.LANCZOS),
+                    original_icon.resize((40, 40), Image.Resampling.LANCZOS),
                     master=self.root,
                 )
                 self.core_icon_image = ImageTk.PhotoImage(
-                    original_icon.resize((92, 92), Image.Resampling.LANCZOS),
+                    original_icon.resize((64, 64), Image.Resampling.LANCZOS),
                     master=self.root,
                 )
                 self.clip_placeholder_image = ImageTk.PhotoImage(
-                    original_icon.resize((72, 72), Image.Resampling.LANCZOS),
+                    original_icon.resize((68, 68), Image.Resampling.LANCZOS),
+                    master=self.root,
+                )
+                self.hero_icon_image = ImageTk.PhotoImage(
+                    original_icon.resize((146, 146), Image.Resampling.LANCZOS),
                     master=self.root,
                 )
         except (OSError, tk.TclError):
             self.event_icon_image = None
             self.core_icon_image = None
             self.clip_placeholder_image = None
-        try:
-            with Image.open(BANNER_FILE) as banner:
-                self.banner_source_image = banner.convert("RGB")
-        except OSError:
-            self.banner_source_image = None
+            self.hero_icon_image = None
         self.root.geometry("1680x1000")
         self.root.minsize(1180, 800)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
@@ -445,54 +443,71 @@ class ObserverDashboard:
         canvas = event.widget
         width, height = max(1, event.width), max(1, event.height)
         canvas.delete("all")
-        if self.banner_source_image is not None:
-            try:
-                fitted = ImageOps.fit(
-                    self.banner_source_image,
-                    (width, height),
-                    method=Image.Resampling.LANCZOS,
-                    centering=(0.5, 0.5),
-                )
-                self.banner_image_tk = ImageTk.PhotoImage(fitted, master=self.root)
-                canvas.create_image(0, 0, image=self.banner_image_tk, anchor="nw")
-            except (OSError, tk.TclError):
-                canvas.configure(bg="#090B12")
-        else:
-            canvas.configure(bg="#090B12")
+        canvas.configure(bg="#05070B")
+        canvas.create_rectangle(0, 0, width, height, fill="#070A11", outline="")
 
-        canvas.create_rectangle(
-            0, 0, width, height,
-            fill="#05070B", stipple="gray50", outline="",
+        # Subtle angular red geometry, keeping the title readable.
+        canvas.create_polygon(
+            0, height-34, 150, height-34, 176, height,
+            0, height, fill="#240D16", outline="",
+        )
+        canvas.create_polygon(
+            width-245, 0, width, 0, width, height,
+            width-180, height, fill="#0D1019", outline="",
+        )
+        for index in range(5):
+            x = 26 + index * 23
+            canvas.create_line(
+                x, height-2, x+42, height-34,
+                fill="#7B1C2D", width=4,
+            )
+        canvas.create_line(0, height-2, width, height-2, fill=RED, width=2)
+
+        hero_x, hero_y = width-111, height/2
+        canvas.create_oval(
+            hero_x-81, hero_y-81, hero_x+81, hero_y+81,
+            outline="#571624", width=3,
+        )
+        canvas.create_oval(
+            hero_x-73, hero_y-73, hero_x+73, hero_y+73,
+            outline=RED, width=2,
+        )
+        canvas.create_oval(
+            hero_x-61, hero_y-61, hero_x+61, hero_y+61,
+            outline="#3B1A28", width=1,
+        )
+        if self.hero_icon_image is not None:
+            canvas.create_image(hero_x, hero_y, image=self.hero_icon_image)
+
+        canvas.create_text(
+            30, height*0.36, text="DMGHOSTPT",
+            fill=TEXT, font=("Segoe UI", 26, "bold"), anchor="w",
         )
         canvas.create_text(
-            28, height * 0.38, text="DMGHOSTPT",
-            fill=TEXT, font=("Segoe UI", 25, "bold"), anchor="w",
-        )
-        canvas.create_text(
-            30, height * 0.61, text="CLIPPER  ///  THE HUNTER",
+            32, height*0.61, text="CLIPPER  ///  THE HUNTER",
             fill=RED, font=("Segoe UI", 10, "bold"), anchor="w",
         )
-        title_x = width * 0.49
+        title_x = width*0.50
         canvas.create_text(
-            title_x - 226, height * 0.42, text="{",
-            fill=RED, font=("Segoe UI", 35, "bold"),
+            title_x-205, height*0.36, text="{",
+            fill=RED, font=("Segoe UI", 34, "bold"),
         )
         canvas.create_text(
-            title_x + 226, height * 0.42, text="}",
-            fill=RED, font=("Segoe UI", 35, "bold"),
+            title_x+205, height*0.36, text="}",
+            fill=RED, font=("Segoe UI", 34, "bold"),
         )
         canvas.create_text(
-            title_x, height * 0.40, text="O B S E R V E R",
-            fill=TEXT, font=("Segoe UI", 27, "bold"),
+            title_x, height*0.36, text="O B S E R V E R",
+            fill=TEXT, font=("Segoe UI", 26, "bold"),
         )
         canvas.create_text(
-            title_x, height * 0.66,
+            title_x, height*0.62,
             text="MONITORIZAÇÃO   •   DETEÇÃO   •   CLIPES AUTOMÁTICOS",
             fill="#D5DCE7", font=("Segoe UI", 9, "bold"),
         )
         canvas.create_line(
-            title_x - 160, height - 19, title_x + 160, height - 19,
-            fill=RED, width=2,
+            title_x-145, height-18, title_x+145, height-18,
+            fill="#A82037", width=2,
         )
 
     def _build_dashboard(self) -> None:
@@ -817,7 +832,7 @@ class ObserverDashboard:
             command=lambda: self._send_match_action("force_start"),
             bg="#193324", fg="#BFFFC5", activebackground="#28543A",
             activeforeground="white", relief="flat", bd=0,
-            padx=10, pady=5, font=("Segoe UI", 7, "bold"), cursor="hand2",
+            padx=10, pady=3, font=("Segoe UI", 7, "bold"), cursor="hand2",
             state="disabled",
         )
         force_start.pack(side="left", fill="x", expand=True, padx=(0, 4))
@@ -826,7 +841,7 @@ class ObserverDashboard:
             command=lambda: self._send_match_action("force_end"),
             bg="#48202A", fg="#FFE5E8", activebackground="#642B38",
             activeforeground="white", relief="flat", bd=0,
-            padx=10, pady=5, font=("Segoe UI", 7, "bold"), cursor="hand2",
+            padx=10, pady=3, font=("Segoe UI", 7, "bold"), cursor="hand2",
             state="disabled",
         )
         force_end.pack(side="left", fill="x", expand=True, padx=(4, 0))
@@ -996,13 +1011,13 @@ class ObserverDashboard:
     def _draw_observer_orb(self, event) -> None:
         canvas = event.widget
         canvas.delete("all")
-        cx, cy = event.width / 2, 87
+        cx, cy = event.width / 2, 57
         for radius, color, width in (
-            (83, "#4D1722", 2),
-            (75, RED, 3),
-            (64, "#8E1B2B", 1),
-            (53, "#44202A", 2),
-            (40, "#263244", 1),
+            (53, "#4D1722", 2),
+            (48, RED, 3),
+            (41, "#8E1B2B", 1),
+            (33, "#44202A", 2),
+            (25, "#263244", 1),
         ):
             canvas.create_oval(
                 cx-radius, cy-radius, cx+radius, cy+radius,
@@ -1010,9 +1025,9 @@ class ObserverDashboard:
             )
         for angle in range(0, 360, 12):
             radians = math.radians(angle)
-            outer = 96 if angle % 36 == 0 else 91
-            x1 = cx + 86 * math.cos(radians)
-            y1 = cy + 86 * math.sin(radians)
+            outer = 68 if angle % 36 == 0 else 64
+            x1 = cx + 57 * math.cos(radians)
+            y1 = cy + 57 * math.sin(radians)
             x2 = cx + outer * math.cos(radians)
             y2 = cy + outer * math.sin(radians)
             canvas.create_line(
@@ -1021,17 +1036,17 @@ class ObserverDashboard:
                 width=2 if angle % 36 == 0 else 1,
             )
         if self.core_icon_image is not None:
-            canvas.create_image(cx, cy-8, image=self.core_icon_image)
+            canvas.create_image(cx, cy-3, image=self.core_icon_image)
         else:
             canvas.create_text(
-                cx, cy-8, text="☠", fill=TEXT,
-                font=("Segoe UI Symbol", 42, "bold"),
+                cx, cy-3, text="☠", fill=TEXT,
+                font=("Segoe UI Symbol", 30, "bold"),
             )
         canvas.create_text(
-            cx, cy+48, text="OBSERVER", fill=TEXT,
-            font=("Segoe UI", 15, "bold"),
+            cx, cy+35, text="OBSERVER", fill=TEXT,
+            font=("Segoe UI", 13, "bold"),
         )
-        canvas.create_window(cx, cy+71, window=self.center_status)
+        canvas.create_window(cx, cy+58, window=self.center_status)
 
     def _write_recording_control(
         self,
@@ -1174,9 +1189,7 @@ class ObserverDashboard:
         self._write_recording_control()
         self.mode_caption.configure(
             text=(
-                "Pasta selecionada para localizar o ficheiro terminado. "
-                "Tem de coincidir com Aitum Vertical → Settings → Recording → Recording Path; "
-                "este seletor não altera a definição interna do plugin."
+                "Pasta selecionada. Confirma que coincide com Aitum Vertical → Settings → Recording → Recording Path."
             ),
             fg=AMBER,
         )
