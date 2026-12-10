@@ -2202,7 +2202,7 @@ class ObserverDashboard:
 
         card_shell, card = self._neon_panel(
             self.feed_inner, fill="#111722", accent=accent,
-            height=76, padx=5, pady=3,
+            height=76, padx=5, pady=1,
         )
         children = self.feed_inner.winfo_children()
         card_shell.pack(
@@ -2210,7 +2210,7 @@ class ObserverDashboard:
             before=children[0] if children else None,
         )
         icon_tile = tk.Frame(
-            card, bg=card_bg, width=52, height=50,
+            card, bg=card_bg, width=52, height=52,
             highlightthickness=1, highlightbackground=accent,
         )
         icon_tile.pack(side="left", padx=(0, 9))
@@ -2218,11 +2218,14 @@ class ObserverDashboard:
         if self.event_icon_image is not None:
             tk.Label(
                 icon_tile, image=self.event_icon_image, bg=card_bg,
-            ).pack(anchor="center", pady=(1, 0))
+            ).pack(anchor="center", pady=(0, 0))
         else:
             self._label(
                 icon_tile, glyph, 14, TEXT, "bold", bg=card_bg,
-            ).pack(anchor="center", pady=(3, 0))
+            ).pack(anchor="center", pady=(0, 0))
+        self._label(
+            icon_tile, stamp, 6, accent, "bold", bg=card_bg,
+        ).pack(anchor="center", pady=(0, 0))
         details = tk.Frame(card, bg="#111722")
         details.pack(side="left", fill="both", expand=True)
         title_row = tk.Frame(details, bg="#111722")
