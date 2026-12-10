@@ -1069,11 +1069,38 @@ class ObserverDashboard:
         self.log_label.pack(side="left", fill="x", expand=True)
 
         self.secondary_page = tk.Frame(
-            root_shell, bg=BG, padx=22, pady=20,
+            root_shell, bg=BG, padx=18, pady=16,
         )
         self.secondary_page.pack_forget()
-        self.secondary_body = tk.Frame(self.secondary_page, bg=BG)
-        self.secondary_body.pack(fill="both", expand=True)
+        self.secondary_canvas = tk.Canvas(
+            self.secondary_page, bg=BG, highlightthickness=0, bd=0,
+        )
+        self.secondary_scrollbar = tk.Scrollbar(
+            self.secondary_page, orient="vertical",
+            command=self.secondary_canvas.yview,
+        )
+        self.secondary_canvas.configure(
+            yscrollcommand=self.secondary_scrollbar.set,
+        )
+        self.secondary_canvas.pack(side="left", fill="both", expand=True)
+        self.secondary_scrollbar.pack(side="right", fill="y")
+        self.secondary_body = tk.Frame(self.secondary_canvas, bg=BG)
+        self.secondary_window = self.secondary_canvas.create_window(
+            (0, 0), window=self.secondary_body, anchor="nw",
+        )
+        self.secondary_body.bind(
+            "<Configure>",
+            lambda _event: self.secondary_canvas.configure(
+                scrollregion=self.secondary_canvas.bbox("all")
+            ),
+        )
+        self.secondary_canvas.bind(
+            "<Configure>",
+            lambda event: self.secondary_canvas.itemconfigure(
+                self.secondary_window, width=event.width,
+            ),
+        )
+        self.secondary_canvas.bind("<MouseWheel>", self._secondary_mousewheel)
 
     def _draw_observer_orb(self, event) -> None:
         canvas = event.widget
@@ -1115,6 +1142,16 @@ class ObserverDashboard:
         )
         canvas.create_window(cx, cy+58, window=self.center_status)
 
+    def _secondary_mousewheel(self, event) -> None:
+        if self.secondary_canvas is None:
+            return
+        try:
+            self.secondary_canvas.yview_scroll(
+                int(-1 * (event.delta / 120)), "units"
+            )
+        except tk.TclError:
+            pass
+
     def _navigate_page(self, page: str) -> None:
         allowed = {
             "dashboard", "monitoring", "events", "clips", "matches",
@@ -1132,6 +1169,8 @@ class ObserverDashboard:
             self.dashboard_page.pack_forget()
             self.secondary_page.pack(side="left", fill="both", expand=True)
             self._render_secondary_page(page)
+            if self.secondary_canvas is not None:
+                self.secondary_canvas.yview_moveto(0.0)
 
         for key, button in self.nav_buttons.items():
             active = key == page
@@ -1168,6 +1207,30 @@ class ObserverDashboard:
         self.session_events = self._read_jsonl(self.session_dir / "events.jsonl")
         self.match_records = self._read_jsonl(self.session_dir / "matches.jsonl")
         discovered: dict[str, dict] = {}
+        for record in self.match_records:
+            match_id = str(record.get("match_id") or "").strip()
+            event = str(record.get("event") or "")
+            if not match_id or not event.startswith("analysis_"):
+                continue
+            status = event.removeprefix("analysis_")
+            recovered = {
+                "match_id": match_id,
+                "status": status,
+                "videos": record.get("videos") or [],
+                "input_videos": record.get("input_videos") or record.get("videos") or [],
+                "output_dir": record.get("output_dir") or "",
+                "report": record.get("report"),
+                "clip_files": record.get("clip_files") or [],
+                "highlights": record.get("highlights", 0),
+                "videos_analysed": record.get("videos_analysed", 0),
+                "qwen_failed_sheets": record.get("qwen_failed_sheets", 0),
+                "error": record.get("error"),
+                "log": record.get("log"),
+                "log_tail": record.get("log_tail", ""),
+            }
+            previous = discovered.get(match_id)
+            if previous is None or status != "started":
+                discovered[match_id] = recovered
         matches_root = self.session_dir / "matches"
         if matches_root.is_dir():
             try:
@@ -1216,7 +1279,7 @@ class ObserverDashboard:
                         })
                     except (OSError, UnicodeError, json.JSONDecodeError):
                         status["status"] = "report_error"
-                elif status.get("manifest"):
+                elif status.get("manifest") and discovered.get(match_id, {}).get("status") != "failed":
                     status["status"] = "started"
                 if not status.get("input_videos"):
                     status["input_videos"] = (status.get("manifest") or {}).get("input_videos", [])
@@ -1226,8 +1289,22 @@ class ObserverDashboard:
         recovered_clips: list[str] = []
         for result in discovered.values():
             recovered_clips.extend(result.get("clip_files") or [])
-        if recovered_clips:
-            self._add_recent_clips(recovered_clips)
+        known_paths = {
+            os.path.normcase(os.path.normpath(str(Path(path).resolve())))
+            for path in self.recent_clips
+            if Path(path).is_file()
+        }
+        missing_paths = []
+        for value in recovered_clips:
+            path = Path(value)
+            if not path.is_file():
+                continue
+            key = os.path.normcase(os.path.normpath(str(path.resolve())))
+            if key not in known_paths:
+                known_paths.add(key)
+                missing_paths.append(str(path.resolve()))
+        if missing_paths:
+            self._add_recent_clips(missing_paths)
 
     def _page_card(self, parent, title: str, subtitle: str = "") -> tk.Frame:
         shell = tk.Frame(
@@ -1476,6 +1553,13 @@ class ObserverDashboard:
                 self._page_value(card, "Clips individuais", str(len(analysis.get("clip_files") or [])))
                 if analysis.get("error"):
                     self._label(card, str(analysis["error"]), 8, RED, bg="#0B1018", wraplength=900).pack(anchor="w", pady=(6, 0))
+                if analysis.get("log_tail"):
+                    log_box = tk.Frame(card, bg="#101722", padx=8, pady=7)
+                    log_box.pack(fill="x", pady=(6, 0))
+                    self._label(
+                        log_box, str(analysis["log_tail"])[-3000:],
+                        7, MUTED, bg="#101722", wraplength=1000, justify="left",
+                    ).pack(anchor="w")
         if not groups:
             self._label(actions, "Ainda não há partidas completas registadas nesta sessão. Também podes selecionar aqui uma gravação antiga para a analisar.", 9, MUTED, bg="#0B1018", wraplength=900).pack(anchor="w", pady=(9, 0))
 
@@ -1493,6 +1577,9 @@ class ObserverDashboard:
         }
         for item in self.session_events:
             category = str(item.get("category") or "").lower()
+            if not category:
+                signals = item.get("signals") or []
+                category = str(signals[0] if signals else "").lower()
             key = mapping.get(category, "OUTROS EVENTOS")
             counts[key] += 1
         clips = len(self.recent_clips)
@@ -1573,6 +1660,11 @@ class ObserverDashboard:
         self._page_value(card, "Fonte OBS", self.current_source_name)
         self._page_value(card, "Aitum Backtrack", str(status.get("backtrack", ready.get("backtrack", "—"))))
         self._page_value(card, "Modelo Ollama", str(ready.get("ollama_model") or self._read_config_snapshot().get("ollama", {}).get("model") or "—"))
+        self._page_value(card, "Versão Ollama", str(ready.get("ollama_version") or "—"))
+        self._page_value(card, "Windows OCR", str(ready.get("ocr_language") or "—"))
+        self._page_value(card, "Captura OBS", f"{ready.get('capture_width', '—')} × {ready.get('capture_height', '—')}")
+        self._page_value(card, "Intervalo OCR", f"{ready.get('capture_interval_seconds', '—')} s")
+        self._page_value(card, "Intervalo Qwen", f"{ready.get('qwen_interval_seconds', '—')} s")
         self._page_value(card, "Diretório Aitum", self.recording_directory or self.recording_directory_source or "não identificado", GREEN if self.recording_directory else AMBER)
         self._page_value(card, "Sessão local", str(self.session_dir or "não identificada"))
         log_card = self._page_card(body, "REGISTOS RECENTES", "As últimas linhas emitidas pelo processo Observer.")
@@ -1648,7 +1740,7 @@ class ObserverDashboard:
             path = self.session_dir / "matches.jsonl"
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("a", encoding="utf-8") as stream:
-                stream.write(json.dumps(payload, ensure_ascii=False) + "\\n")
+                stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
         except OSError as exc:
             self._set_log(f"Não foi possível guardar o registo da análise manual: {exc}", AMBER)
 
@@ -1739,7 +1831,7 @@ class ObserverDashboard:
                 report_path = reports[-1] if reports else None
                 if code != 0 or report_path is None:
                     try:
-                        tail = "\\n".join(log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-30:])
+                        tail = "\n".join(log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-30:])
                     except OSError:
                         tail = ""
                     raise RuntimeError(f"Analisador terminou com código {code} ou sem report.json. {tail[-3500:]}")
@@ -1760,12 +1852,20 @@ class ObserverDashboard:
                     "output_dir": str(output_dir),
                 }))
             except Exception as exc:
+                try:
+                    failure_tail = "
+".join(
+                        log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-30:]
+                    )[-3500:]
+                except OSError:
+                    failure_tail = ""
                 self.messages.put(("manual_analysis_result", {
                     "status": "failed",
                     "match_id": match_id,
                     "videos": [str(value) for value in files],
                     "error": f"{type(exc).__name__}: {exc}",
                     "log": str(log_path),
+                    "log_tail": failure_tail,
                     "output_dir": str(output_dir),
                 }))
 
@@ -2838,29 +2938,7 @@ class ObserverDashboard:
                     )
                 if self.active_page == "matches":
                     self._render_secondary_page("matches")
-                if status == "completed":
-                    self._append_match_record({
-                        "match_id": match_id,
-                        "event": "analysis_completed",
-                        "observed_at": datetime.now().astimezone().isoformat(),
-                        "videos": payload.get("videos") or [],
-                        "clip_files": payload.get("clip_files") or [],
-                        "report": payload.get("report"),
-                        "highlights": payload.get("highlights", 0),
-                        "videos_analysed": payload.get("videos_analysed", 0),
-                        "qwen_failed_sheets": payload.get("qwen_failed_sheets", 0),
-                    })
-                elif status == "failed":
-                    self._append_match_record({
-                        "match_id": match_id,
-                        "event": "analysis_failed",
-                        "observed_at": datetime.now().astimezone().isoformat(),
-                        "videos": payload.get("videos") or [],
-                        "error": payload.get("error") or payload.get("log") or "",
-                        "log": payload.get("log"),
-                        "output_dir": payload.get("output_dir"),
-                    })
-            elif event == "DASHBOARD_STOPPED":
+remove duplicate auto audit            elif event == "DASHBOARD_STOPPED":
                 self._set_log("Observer parado.", AMBER)
             return
 

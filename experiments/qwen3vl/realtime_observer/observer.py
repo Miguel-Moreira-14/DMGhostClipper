@@ -1244,13 +1244,14 @@ def launch_match_analysis(
     output_dir = run_dir / "matches" / match_id
     log_path = output_dir / "analysis-process.log"
     manifest_path = output_dir / "analysis-job.json"
-    videos = [Path(path).resolve(strict=True) for path in videos]
+    video_values = [str(path) for path in videos]
+    resolved_videos: list[Path] = []
 
     def publish(status: str, **details: Any) -> None:
         payload = {
             "status": status,
             "match_id": match_id,
-            "videos": [str(path) for path in videos],
+            "videos": [str(path) for path in resolved_videos] or video_values,
             "output_dir": str(output_dir),
             "log": str(log_path),
             **details,
@@ -1259,7 +1260,7 @@ def launch_match_analysis(
             save_match_record(run_dir, {
                 "match_id": match_id,
                 "event": f"analysis_{status}",
-                "videos": [str(path) for path in videos],
+                "videos": [str(path) for path in resolved_videos] or video_values,
                 "output_dir": str(output_dir),
                 "log": str(log_path),
                 **details,
@@ -1274,14 +1275,20 @@ def launch_match_analysis(
     def log_tail() -> str:
         try:
             lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
-            return "\\n".join(lines[-35:])[-5000:]
+            return "\n".join(lines[-35:])[-5000:]
         except OSError:
             return ""
 
     def run() -> None:
-        output_dir.mkdir(parents=True, exist_ok=True)
-        publish("started")
         try:
+            resolved_videos.extend(
+                Path(value).expanduser().resolve(strict=True)
+                for value in video_values
+            )
+            if not resolved_videos:
+                raise ValueError("Não foram recebidas gravações completas para analisar.")
+            output_dir.mkdir(parents=True, exist_ok=True)
+            publish("started")
             command = build_match_analyzer_command(
                 sys.executable,
                 HERE / "auto_highlights.py",
