@@ -521,7 +521,7 @@ class ObserverDashboard:
 
         brand = tk.Frame(sidebar, bg=SIDEBAR)
         brand.pack(fill="x", pady=(3, 24))
-        if self.core_icon_image is not None:
+        if self.event_icon_image is not None:
             tk.Label(
                 brand, image=self.event_icon_image, bg=SIDEBAR,
             ).pack(anchor="w", pady=(0, 8))
@@ -823,33 +823,30 @@ class ObserverDashboard:
             activeforeground="white", relief="flat", bd=0,
             padx=8, pady=2, font=("Segoe UI", 6, "bold"), cursor="hand2",
         )
-        self.recording_folder_button.pack(side="right", padx=(7, 0))
-
-        manual_row = tk.Frame(center, bg="#080C14")
-        manual_row.pack(fill="x")
-        force_start = tk.Button(
-            manual_row, text="FORÇAR INÍCIO",
-            command=lambda: self._send_match_action("force_start"),
-            bg="#193324", fg="#BFFFC5", activebackground="#28543A",
-            activeforeground="white", relief="flat", bd=0,
-            padx=10, pady=3, font=("Segoe UI", 7, "bold"), cursor="hand2",
-            state="disabled",
-        )
-        force_start.pack(side="left", fill="x", expand=True, padx=(0, 4))
         force_end = tk.Button(
-            manual_row, text="FORÇAR FIM",
+            folder_row, text="FORÇAR FIM",
             command=lambda: self._send_match_action("force_end"),
             bg="#48202A", fg="#FFE5E8", activebackground="#642B38",
             activeforeground="white", relief="flat", bd=0,
-            padx=10, pady=3, font=("Segoe UI", 7, "bold"), cursor="hand2",
+            padx=7, pady=2, font=("Segoe UI", 6, "bold"), cursor="hand2",
             state="disabled",
         )
-        force_end.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        force_end.pack(side="right", padx=(4, 0))
+        force_start = tk.Button(
+            folder_row, text="FORÇAR INÍCIO",
+            command=lambda: self._send_match_action("force_start"),
+            bg="#193324", fg="#BFFFC5", activebackground="#28543A",
+            activeforeground="white", relief="flat", bd=0,
+            padx=7, pady=2, font=("Segoe UI", 6, "bold"), cursor="hand2",
+            state="disabled",
+        )
+        force_start.pack(side="right", padx=(4, 0))
+        self.recording_folder_button.pack(side="right", padx=(7, 0))
         self.manual_buttons = [force_start, force_end]
 
         timer_shell, timer_card = self._neon_panel(
             center, fill="#101722", accent="#3E2730",
-            height=46, padx=8, pady=4,
+            height=60, padx=8, pady=4,
         )
         timer_shell.pack(fill="x", pady=(4, 0))
         timer_top = tk.Frame(timer_card, bg="#101722")
@@ -867,7 +864,7 @@ class ObserverDashboard:
         )
         self.timer_caption.pack(anchor="w", pady=(2, 0))
         self.timer_value = self._label(
-            timer_top, "—", 21, TEXT, "bold", bg="#101722",
+            timer_top, "—", 18, TEXT, "bold", bg="#101722",
         )
         self.timer_value.pack(side="right", padx=(8, 2))
 
