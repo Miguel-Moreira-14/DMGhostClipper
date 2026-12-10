@@ -1240,60 +1240,151 @@ def launch_match_analysis(
     config: dict[str, Any],
     match_id: str,
 ) -> None:
-    """Launch local OCR/Qwen analysis without blocking live Observer monitoring."""
+    """Analyse exact Aitum recordings and persist every stage for recovery."""
     output_dir = run_dir / "matches" / match_id
-    script = HERE / "auto_highlights.py"
-    command = build_match_analyzer_command(
-        sys.executable,
-        script,
-        videos,
-        output_dir,
-        config["ollama"]["model"],
-        interval=float(config["recording"]["analysis_interval_seconds"]),
-        qwen_interval=float(config["recording"]["qwen_interval_seconds"]),
-        before=float(config["recording"]["before_seconds"]),
-        after=float(config["recording"]["after_seconds"]),
-        maximum_highlights=int(config["recording"]["maximum_highlights"]),
-    )
     log_path = output_dir / "analysis-process.log"
+    manifest_path = output_dir / "analysis-job.json"
+    videos = [Path(path).resolve(strict=True) for path in videos]
 
-    def run() -> None:
-        emit_dashboard("DASHBOARD_MATCH_ANALYSIS", {
-            "status": "started",
+    def publish(status: str, **details: Any) -> None:
+        payload = {
+            "status": status,
             "match_id": match_id,
             "videos": [str(path) for path in videos],
             "output_dir": str(output_dir),
-        })
+            "log": str(log_path),
+            **details,
+        }
         try:
-            code = run_match_analyzer(command, log_path)
-            report_files = sorted(output_dir.glob("analysis-*/report.json"))
-            clips = []
-            report_path = report_files[-1] if report_files else None
-            if report_path and report_path.is_file():
-                report_data = json.loads(report_path.read_text(encoding="utf-8"))
-                clips = report_data.get("individual_clips", [])
-            emit_dashboard("DASHBOARD_MATCH_ANALYSIS", {
-                "status": "completed" if code == 0 else "failed",
+            save_match_record(run_dir, {
                 "match_id": match_id,
-                "return_code": code,
-                "clips": len(clips),
-                "clip_files": clips,
+                "event": f"analysis_{status}",
+                "videos": [str(path) for path in videos],
                 "output_dir": str(output_dir),
-                "report": str(report_path) if report_path else None,
                 "log": str(log_path),
+                **details,
             })
+        except Exception as audit_error:
+            print(
+                f"[ANÁLISE PARTIDA] Não foi possível guardar o registo {status}: {audit_error}",
+                flush=True,
+            )
+        emit_dashboard("DASHBOARD_MATCH_ANALYSIS", payload)
+
+    def log_tail() -> str:
+        try:
+            lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            return "\\n".join(lines[-35:])[-5000:]
+        except OSError:
+            return ""
+
+    def run() -> None:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        publish("started")
+        try:
+            command = build_match_analyzer_command(
+                sys.executable,
+                HERE / "auto_highlights.py",
+                videos,
+                output_dir,
+                config["ollama"]["model"],
+                interval=float(config["recording"]["analysis_interval_seconds"]),
+                qwen_interval=float(config["recording"]["qwen_interval_seconds"]),
+                before=float(config["recording"]["before_seconds"]),
+                after=float(config["recording"]["after_seconds"]),
+                maximum_highlights=int(config["recording"]["maximum_highlights"]),
+            )
+            manifest_path.write_text(
+                json.dumps({
+                    "match_id": match_id,
+                    "created_at": utc_now(),
+                    "input_videos": [str(path) for path in videos],
+                    "command": command,
+                    "model": config["ollama"]["model"],
+                    "recording_settings": config["recording"],
+                    "output_directory": str(output_dir),
+                    "log": str(log_path),
+                }, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            code = run_match_analyzer(command, log_path)
+            report_files = sorted(
+                output_dir.glob("analysis-*/report.json"),
+                key=lambda path: path.stat().st_mtime_ns,
+            )
+            report_path = report_files[-1] if report_files else None
+            if code != 0:
+                raise RuntimeError(
+                    f"Analisador terminou com código {code}. "
+                    f"Consulta o log: {log_path}"
+                )
+            if report_path is None or not report_path.is_file():
+                raise RuntimeError(
+                    "O analisador terminou sem criar report.json. "
+                    f"Consulta o log: {log_path}"
+                )
+
+            report_data = json.loads(report_path.read_text(encoding="utf-8"))
+            individual = report_data.get("individual_clips", [])
+            clips = [
+                str(path) for path in individual
+                if isinstance(path, str) and Path(path).is_file()
+            ]
+            missing_clips = [
+                str(path) for path in individual
+                if isinstance(path, str) and not Path(path).is_file()
+            ]
+            publish(
+                "completed",
+                return_code=code,
+                clips=len(clips),
+                clip_files=clips,
+                missing_clip_files=missing_clips,
+                highlights=len(report_data.get("selected_highlights", [])),
+                videos_analysed=len(report_data.get("videos", [])),
+                qwen_failed_sheets=int(report_data.get("qwen_failed_sheets", 0)),
+                report=str(report_path),
+                report_data={
+                    "model": report_data.get("model"),
+                    "settings": report_data.get("settings", {}),
+                    "video_reports": [
+                        {
+                            "file": item.get("file"),
+                            "duration": (item.get("metadata") or {}).get("duration"),
+                            "samples": item.get("samples"),
+                            "qwen_samples": item.get("qwen_samples"),
+                            "ocr_detections": len(item.get("ocr_detections") or []),
+                            "qwen_failed_sheets": sum(
+                                1 for sheet in item.get("sheets", [])
+                                if isinstance(sheet, dict) and "error" in sheet
+                            ),
+                        }
+                        for item in report_data.get("videos", [])
+                        if isinstance(item, dict)
+                    ],
+                },
+                log_tail=log_tail(),
+            )
             print(
                 f"[ANÁLISE PARTIDA] {match_id} | código={code} | "
+                f"vídeos={len(report_data.get('videos', []))} | "
+                f"momentos={len(report_data.get('selected_highlights', []))} | "
                 f"clips={len(clips)} | saída={output_dir}",
                 flush=True,
             )
+        except subprocess.TimeoutExpired as exc:
+            publish(
+                "failed",
+                error=f"Tempo limite excedido ao analisar a partida: {exc}",
+                log_tail=log_tail(),
+            )
+            print(f"[ANÁLISE PARTIDA] Timeout {match_id}: {exc}", flush=True)
         except Exception as exc:
-            emit_dashboard("DASHBOARD_MATCH_ANALYSIS", {
-                "status": "failed",
-                "match_id": match_id,
-                "error": str(exc),
-                "log": str(log_path),
-            })
+            publish(
+                "failed",
+                error=f"{type(exc).__name__}: {exc}",
+                log_tail=log_tail(),
+            )
             print(f"[ANÁLISE PARTIDA] Falhou {match_id}: {exc}", flush=True)
 
     threading.Thread(
@@ -1875,6 +1966,13 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             "canvas_height": int(config["aitum"]["canvas_height"]),
             "stop_file": str(stop_file),
             "mode_file": str(mode_control_file),
+            "run_directory": str(run_dir),
+            "ollama_model": config["ollama"]["model"],
+            "ollama_url": config["ollama"]["url"],
+            "capture_interval_seconds": interval,
+            "analysis_interval_seconds": config["recording"]["analysis_interval_seconds"],
+            "qwen_interval_seconds": config["recording"]["qwen_interval_seconds"],
+            "recording_settings": config["recording"],
             "recording_mode": recording_mode,
             "pending_recording_mode": None,
             "recording_directory": str(recording_directory) if recording_directory else "",
