@@ -12,6 +12,7 @@ from dashboard import (
     next_recording_mode,
     event_display_label,
     clip_display_label,
+    clip_thumbnail_cache_path,
     merge_recent_clip_paths,
     load_recent_clip_paths,
     save_recent_clip_paths,
@@ -144,6 +145,16 @@ class DashboardProtocolTests(unittest.TestCase):
             clip_display_label("03_other_000010s.mp4"),
             "HIGHLIGHT",
         )
+
+    def test_thumbnail_cache_key_changes_when_clip_changes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            clip = Path(folder) / "01_double_kill_000023s.mp4"
+            clip.write_bytes(b"first")
+            first = clip_thumbnail_cache_path(clip)
+            clip.write_bytes(b"second version")
+            second = clip_thumbnail_cache_path(clip)
+        self.assertNotEqual(first, second)
+        self.assertEqual(first.suffix, ".jpg")
 
     def test_recent_generated_videos_are_persisted_and_deduplicated(self):
         with tempfile.TemporaryDirectory() as folder:
