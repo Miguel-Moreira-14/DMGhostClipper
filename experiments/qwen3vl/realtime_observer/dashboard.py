@@ -270,7 +270,7 @@ class ObserverDashboard:
         try:
             with Image.open(EVENT_ICON_FILE) as icon_source:
                 icon_image = icon_source.convert("RGBA").resize(
-                    (52, 52), Image.Resampling.LANCZOS
+                    (44, 44), Image.Resampling.LANCZOS
                 )
                 self.event_icon_image = ImageTk.PhotoImage(
                     icon_image, master=self.root
@@ -969,7 +969,7 @@ class ObserverDashboard:
             )
             emblem.pack(side="left", padx=(0, 9))
             if self.event_icon_image is not None:
-                emblem.create_image(28, 27, image=self.event_icon_image)
+                emblem.create_image(28, 22, image=self.event_icon_image)
             else:
                 emblem.create_text(
                     28, 23, text="☠", fill="#FFE8ED",
@@ -1778,7 +1778,7 @@ class ObserverDashboard:
         )
         icon_tile.pack(side="left", padx=(0, 10))
         if self.event_icon_image is not None:
-            icon_tile.create_image(32, 25, image=self.event_icon_image)
+            icon_tile.create_image(32, 22, image=self.event_icon_image)
         else:
             icon_tile.create_text(
                 32, 23, text=glyph, fill="#F6F7FB",
