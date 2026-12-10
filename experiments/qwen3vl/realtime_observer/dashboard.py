@@ -15,7 +15,7 @@ from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageTk
 
 from obs_ws import ObsWebSocket
 
@@ -26,6 +26,7 @@ OBSERVER = HERE / "observer.py"
 PYTHON = HERE / ".venv" / "Scripts" / "python.exe"
 CONFIG = Path(os.environ.get("APPDATA", str(Path.home()))) / "DMGhostClipperObserver" / "config.json"
 RECENT_CLIPS_FILE = CONFIG.with_name("recent-clips.json")
+EVENT_ICON_FILE = HERE / "assets" / "event-skull.png"
 
 BG = "#05070B"
 SIDEBAR = "#080B12"
@@ -265,6 +266,17 @@ class ObserverDashboard:
         self.root.withdraw()
         self.root.title("DMGhostPT | Observer Control")
         self.root.configure(bg=BG)
+        self.event_icon_image: ImageTk.PhotoImage | None = None
+        try:
+            with Image.open(EVENT_ICON_FILE) as icon_source:
+                icon_image = icon_source.convert("RGBA").resize(
+                    (52, 52), Image.Resampling.LANCZOS
+                )
+                self.event_icon_image = ImageTk.PhotoImage(
+                    icon_image, master=self.root
+                )
+        except (OSError, tk.TclError):
+            self.event_icon_image = None
         self.root.geometry("1480x930")
         self.root.minsize(1180, 820)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
@@ -956,10 +968,13 @@ class ObserverDashboard:
                 highlightthickness=1, highlightbackground=RED, bd=0,
             )
             emblem.pack(side="left", padx=(0, 9))
-            emblem.create_text(
-                28, 23, text="☠", fill="#FFE8ED",
-                font=("Segoe UI Symbol", 22, "bold"),
-            )
+            if self.event_icon_image is not None:
+                emblem.create_image(28, 27, image=self.event_icon_image)
+            else:
+                emblem.create_text(
+                    28, 23, text="☠", fill="#FFE8ED",
+                    font=("Segoe UI Symbol", 22, "bold"),
+                )
             emblem.create_text(
                 28, 46, text="MP4", fill=RED,
                 font=("Segoe UI", 8, "bold"),
@@ -1762,10 +1777,13 @@ class ObserverDashboard:
             highlightthickness=1, highlightbackground=accent, bd=0,
         )
         icon_tile.pack(side="left", padx=(0, 10))
-        icon_tile.create_text(
-            32, 23, text=glyph, fill="#F6F7FB",
-            font=("Segoe UI Symbol", 20, "bold"),
-        )
+        if self.event_icon_image is not None:
+            icon_tile.create_image(32, 25, image=self.event_icon_image)
+        else:
+            icon_tile.create_text(
+                32, 23, text=glyph, fill="#F6F7FB",
+                font=("Segoe UI Symbol", 20, "bold"),
+            )
         icon_tile.create_text(
             32, 48, text=stamp, fill=accent,
             font=("Segoe UI", 7, "bold"),
