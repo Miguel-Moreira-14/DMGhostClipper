@@ -1827,7 +1827,7 @@ class ObserverDashboard:
         self.manual_analysis_active.add(match_id)
         self._append_match_record({
             "match_id": match_id,
-            "event": "manual_analysis_started",
+            "event": "analysis_started",
             "observed_at": datetime.now().astimezone().isoformat(),
             "videos": [str(value) for value in files],
             "output_dir": str(output_dir),
@@ -2704,10 +2704,19 @@ class ObserverDashboard:
                     clip_path, _error = value
                     self.clip_thumbnail_pending.discard(str(clip_path))
                 elif kind == "manual_analysis_started":
+                    match_id = str(value.get("match_id") or "")
+                    self.match_analysis_status[match_id] = {
+                        "status": "started",
+                        "match_id": match_id,
+                        "videos": value.get("videos") or [],
+                        "input_videos": value.get("videos") or [],
+                    }
                     self._set_log(
-                        f"A analisar manualmente a gravação: {value.get('match_id')}",
+                        f"A analisar manualmente a gravação: {match_id}",
                         AMBER,
                     )
+                    if self.active_page == "matches":
+                        self._render_secondary_page("matches")
                 elif kind == "manual_analysis_result":
                     match_id = str(value.get("match_id") or "")
                     self.manual_analysis_active.discard(match_id)
@@ -2721,7 +2730,11 @@ class ObserverDashboard:
                         "report": value.get("report"),
                         "clip_files": value.get("clip_files") or [],
                         "error": value.get("error"),
+                        "log": value.get("log"),
+                        "log_tail": value.get("log_tail", ""),
                         "highlights": value.get("highlights", 0),
+                        "videos_analysed": value.get("videos_analysed", 0),
+                        "qwen_failed_sheets": value.get("qwen_failed_sheets", 0),
                     })
                     if value.get("status") == "completed":
                         clip_files = value.get("clip_files") or []
