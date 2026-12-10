@@ -1115,6 +1115,640 @@ class ObserverDashboard:
         )
         canvas.create_window(cx, cy+58, window=self.center_status)
 
+    def _navigate_page(self, page: str) -> None:
+        allowed = {
+            "dashboard", "monitoring", "events", "clips", "matches",
+            "statistics", "sources", "ai", "diagnostics", "settings",
+        }
+        if page not in allowed:
+            return
+        self.active_page = page
+        if self.dashboard_page is None or self.secondary_page is None:
+            return
+        if page == "dashboard":
+            self.secondary_page.pack_forget()
+            self.dashboard_page.pack(side="left", fill="both", expand=True)
+        else:
+            self.dashboard_page.pack_forget()
+            self.secondary_page.pack(side="left", fill="both", expand=True)
+            self._render_secondary_page(page)
+
+        for key, button in self.nav_buttons.items():
+            active = key == page
+            button.configure(
+                bg="#351019" if active else SIDEBAR,
+                fg=TEXT if active else MUTED,
+                highlightthickness=1 if active else 0,
+                highlightbackground=RED,
+            )
+
+    def _read_jsonl(self, path: Path | None, limit: int = 500) -> list[dict]:
+        if path is None or not path.is_file():
+            return []
+        rows: list[dict] = []
+        try:
+            with path.open("r", encoding="utf-8-sig", errors="replace") as stream:
+                for line in stream:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        item = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(item, dict):
+                        rows.append(item)
+        except OSError:
+            return []
+        return rows[-max(1, limit):]
+
+    def _refresh_session_data(self) -> None:
+        if self.session_dir is None:
+            return
+        self.session_events = self._read_jsonl(self.session_dir / "events.jsonl")
+        self.match_records = self._read_jsonl(self.session_dir / "matches.jsonl")
+        discovered: dict[str, dict] = {}
+        matches_root = self.session_dir / "matches"
+        if matches_root.is_dir():
+            try:
+                folders = [item for item in matches_root.iterdir() if item.is_dir()]
+            except OSError:
+                folders = []
+            for folder in folders:
+                match_id = folder.name
+                status: dict = {"match_id": match_id, "output_dir": str(folder)}
+                manifest = folder / "analysis-job.json"
+                if manifest.is_file():
+                    try:
+                        status["manifest"] = json.loads(manifest.read_text(encoding="utf-8"))
+                    except (OSError, UnicodeError, json.JSONDecodeError):
+                        status["manifest"] = {}
+                reports = sorted(
+                    folder.glob("analysis-*/report.json"),
+                    key=lambda item: item.stat().st_mtime_ns,
+                )
+                if reports:
+                    try:
+                        report = json.loads(reports[-1].read_text(encoding="utf-8"))
+                        status.update({
+                            "status": "completed",
+                            "report": str(reports[-1]),
+                            "videos": report.get("videos", []),
+                            "clip_files": [
+                                str(value) for value in report.get("individual_clips", [])
+                                if isinstance(value, str) and Path(value).is_file()
+                            ],
+                            "highlights": len(report.get("selected_highlights", [])),
+                            "qwen_failed_sheets": int(report.get("qwen_failed_sheets", 0)),
+                        })
+                    except (OSError, UnicodeError, json.JSONDecodeError):
+                        status["status"] = "report_error"
+                elif status.get("manifest"):
+                    status["status"] = "started"
+                discovered[match_id] = status
+        self.match_analysis_status.update(discovered)
+
+        recovered_clips: list[str] = []
+        for result in discovered.values():
+            recovered_clips.extend(result.get("clip_files") or [])
+        if recovered_clips:
+            self._add_recent_clips(recovered_clips)
+
+    def _page_card(self, parent, title: str, subtitle: str = "") -> tk.Frame:
+        shell = tk.Frame(
+            parent, bg="#0B1018", padx=14, pady=12,
+            highlightthickness=1, highlightbackground="#54212E",
+        )
+        shell.pack(fill="x", pady=(0, 9))
+        tk.Frame(shell, bg=RED, height=2).pack(fill="x", pady=(0, 9))
+        self._label(shell, title, 10, TEXT, "bold", bg="#0B1018").pack(anchor="w")
+        if subtitle:
+            self._label(
+                shell, subtitle, 8, MUTED, bg="#0B1018",
+                wraplength=1100, justify="left",
+            ).pack(anchor="w", pady=(4, 0))
+        return shell
+
+    def _page_value(self, parent, label: str, value: str, color: str = TEXT) -> None:
+        row = tk.Frame(parent, bg="#0B1018")
+        row.pack(fill="x", pady=(5, 0))
+        self._label(row, label, 8, MUTED, bg="#0B1018").pack(side="left")
+        self._label(
+            row, value or "—", 8, color, "bold", bg="#0B1018",
+            wraplength=720, justify="right",
+        ).pack(side="right")
+
+    def _render_secondary_page(self, page: str) -> None:
+        if self.secondary_body is None:
+            return
+        self._refresh_session_data()
+        for child in self.secondary_body.winfo_children():
+            child.destroy()
+
+        page_meta = {
+            "monitoring": ("MONITORIZAÇÃO", "Estado em tempo real da ligação, da fonte analisada e das saídas Aitum."),
+            "events": ("EVENTOS", "Histórico de acontecimentos detetados, com categoria curta e estado de confirmação."),
+            "clips": ("CLIPS", "Biblioteca local dos clips individuais produzidos pelo Observer e pela análise IA."),
+            "matches": ("PARTIDAS / VODS", "Gravações completas encontradas, relatórios de análise e reprocessamento de vídeos."),
+            "statistics": ("ESTATÍSTICAS", "Contagens desta sessão e resultados extraídos dos registos reais do Observer."),
+            "sources": ("FONTES OBS", "Muda a fonte que o Observer analisa sem reiniciar o processo."),
+            "ai": ("ANÁLISE IA", "Modelo local, amostragem OCR/Qwen e resultados da análise de partidas completas."),
+            "diagnostics": ("DIAGNÓSTICO", "Estado dos serviços e registos técnicos recentes para localizar falhas."),
+            "settings": ("CONFIGURAÇÕES", "Localizações e parâmetros atuais. As alterações avançadas continuam no ficheiro de configuração."),
+        }
+        title, subtitle = page_meta.get(page, ("OBSERVER", ""))
+        header = tk.Frame(self.secondary_body, bg=BG)
+        header.pack(fill="x", pady=(0, 14))
+        self._label(header, title, 19, TEXT, "bold", bg=BG).pack(anchor="w")
+        self._label(
+            header, subtitle, 9, MUTED, bg=BG,
+            wraplength=1100, justify="left",
+        ).pack(anchor="w", pady=(4, 0))
+        tk.Frame(self.secondary_body, bg=RED, height=2).pack(fill="x", pady=(0, 14))
+        body = tk.Frame(self.secondary_body, bg=BG)
+        body.pack(fill="both", expand=True)
+
+        renderers = {
+            "monitoring": self._render_monitoring_page,
+            "events": self._render_events_page,
+            "clips": self._render_clips_page,
+            "matches": self._render_matches_page,
+            "statistics": self._render_statistics_page,
+            "sources": self._render_sources_page,
+            "ai": self._render_ai_page,
+            "diagnostics": self._render_diagnostics_page,
+            "settings": self._render_settings_page,
+        }
+        renderer = renderers.get(page)
+        if renderer is not None:
+            renderer(body)
+
+    def _render_monitoring_page(self, body) -> None:
+        ready = self.latest_ready
+        status = self.latest_dashboard_status
+        observer_online = status.get("observer", ready.get("observer")) is True
+        aitum_online = status.get("aitum_connected", ready.get("aitum_connected")) is True
+        source = str(status.get("source_name") or ready.get("source_name") or self.current_source_name)
+        cards = tk.Frame(body, bg=BG)
+        cards.pack(fill="x")
+        for key, label, value, good in (
+            ("observer", "OBSERVER", "ONLINE" if observer_online else "OFFLINE", observer_online),
+            ("aitum", "AITUM VERTICAL", "LIGADO" if aitum_online else "SEM LIGAÇÃO", aitum_online),
+            ("backtrack", "BACKTRACK", "ATIVO" if status.get("backtrack", ready.get("backtrack")) is True else "INATIVO", status.get("backtrack", ready.get("backtrack")) is True),
+            ("recording", "GRAVAÇÃO", "A GRAVAR" if status.get("recording", ready.get("recording")) is True else "PARADA", status.get("recording", ready.get("recording")) is True),
+        ):
+            card = tk.Frame(cards, bg="#0B1018", padx=12, pady=14, highlightthickness=1, highlightbackground="#54212E")
+            card.pack(side="left", fill="x", expand=True, padx=(0, 8))
+            self._label(card, label, 8, MUTED, "bold", bg="#0B1018").pack(anchor="w")
+            self._label(card, value, 14, GREEN if good else RED, "bold", bg="#0B1018").pack(anchor="w", pady=(6, 0))
+
+        source_card = self._page_card(body, "FONTE EM ANÁLISE", "A imagem é obtida diretamente da fonte OBS selecionada.")
+        self._page_value(source_card, "Fonte atual", source, GREEN if source else AMBER)
+        width = status.get("capture_width") or ready.get("capture_width") or "—"
+        height = status.get("capture_height") or ready.get("capture_height") or "—"
+        self._page_value(source_card, "Resolução da captura", f"{width} × {height}")
+        self._page_value(source_card, "Modo de gravação", str(status.get("recording_mode") or ready.get("recording_mode") or self.recording_mode).upper())
+        self._page_value(source_card, "Estado da partida", str(status.get("match_state") or ready.get("match_state") or "idle").upper())
+        note = self._page_card(body, "COMPORTAMENTO", "A troca da fonte altera apenas a imagem analisada pelo Observer. Não muda a cena de saída do OBS nem reinicia o Backtrack.")
+        tk.Button(
+            note, text="GERIR FONTES OBS",
+            command=lambda: self._navigate_page("sources"),
+            bg="#641421", fg="white", activebackground=RED,
+            relief="flat", bd=0, padx=12, pady=7,
+            font=("Segoe UI", 8, "bold"), cursor="hand2",
+        ).pack(anchor="w", pady=(9, 0))
+
+    def _render_events_page(self, body) -> None:
+        events = self.session_events[-100:]
+        card = self._page_card(body, "HISTÓRICO DE EVENTOS", f"{len(events)} registo(s) encontrados nesta sessão.")
+        if not events:
+            self._label(
+                card, "Ainda não existem eventos guardados nesta sessão.",
+                9, MUTED, bg="#0B1018",
+            ).pack(anchor="w", pady=(8, 2))
+            return
+        for item in reversed(events):
+            category = str(item.get("category") or item.get("signals") or "EVENTO").upper()
+            if isinstance(item.get("signals"), list):
+                category = " / ".join(str(x).replace("_", " ").upper() for x in item["signals"])
+            decision = str(item.get("decision") or item.get("event") or "detetado").upper()
+            observed = str(item.get("observed_at") or item.get("timestamp") or "")
+            row = tk.Frame(card, bg="#121A27", padx=9, pady=7, highlightthickness=1, highlightbackground="#27374A")
+            row.pack(fill="x", pady=(0, 5))
+            self._label(row, category[:70], 9, "#FF7188", "bold", bg="#121A27").pack(side="left", fill="x", expand=True)
+            self._label(row, decision[:24], 7, AMBER if "UNCERTAIN" in decision else GREEN, "bold", bg="#121A27").pack(side="right", padx=(8, 0))
+            if observed:
+                self._label(row, observed[:30], 7, MUTED, bg="#121A27").pack(side="right", padx=(8, 0))
+
+    def _render_clips_page(self, body) -> None:
+        header = self._page_card(body, "BIBLIOTECA DE CLIPS", f"{len(self.recent_clips)} vídeo(s) válidos guardados no histórico.")
+        actions = tk.Frame(header, bg="#0B1018")
+        actions.pack(fill="x", pady=(7, 0))
+        tk.Button(
+            actions, text="ABRIR PASTA DOS CLIPS",
+            command=lambda: self._open_directory(Path(self.recent_clips[0]).parent if self.recent_clips else RECENT_CLIPS_FILE.parent),
+            bg="#263143", fg=TEXT, activebackground="#394A62",
+            relief="flat", bd=0, padx=10, pady=6,
+            font=("Segoe UI", 8, "bold"), cursor="hand2",
+        ).pack(side="left")
+        if not self.recent_clips:
+            self._label(header, "Ainda não há clips individuais gerados.", 9, MUTED, bg="#0B1018").pack(anchor="w", pady=(10, 0))
+            return
+        for clip in self.recent_clips:
+            path = Path(clip)
+            row = tk.Frame(header, bg="#121A27", padx=9, pady=7)
+            row.pack(fill="x", pady=(6, 0))
+            self._label(row, f"{clip_display_label(path)}  •  {path.name}", 8, TEXT, "bold", bg="#121A27", wraplength=760).pack(side="left", fill="x", expand=True)
+            tk.Button(
+                row, text="ABRIR",
+                command=lambda selected=clip: self._open_recent_clip(selected),
+                bg="#641421", fg="white", activebackground=RED,
+                relief="flat", bd=0, padx=10, pady=4,
+                font=("Segoe UI", 7, "bold"), cursor="hand2",
+            ).pack(side="right")
+
+    def _collect_match_groups(self) -> dict[str, dict]:
+        groups: dict[str, dict] = {}
+        for record in self.match_records:
+            match_id = str(record.get("match_id") or "").strip()
+            if not match_id:
+                continue
+            group = groups.setdefault(match_id, {
+                "match_id": match_id, "videos": [], "events": [],
+                "status": "registada", "started_at": "", "stopped_at": "",
+            })
+            event = str(record.get("event") or "")
+            group["events"].append(record)
+            if event == "recording_started":
+                group["status"] = "GRAVADA"
+                group["started_at"] = str(record.get("observed_at") or "")
+            elif event in {"recording_stopped", "recording_stopped_on_observer_shutdown"}:
+                group["status"] = "GRAVAÇÃO TERMINADA"
+                group["stopped_at"] = str(record.get("stopped_at") or record.get("observed_at") or "")
+                for video in record.get("videos") or []:
+                    if isinstance(video, str) and video not in group["videos"]:
+                        group["videos"].append(video)
+            elif event.startswith("analysis_"):
+                group["status"] = event.replace("analysis_", "").upper()
+        for match_id, live in self.live_match_status.items():
+            group = groups.setdefault(match_id, {
+                "match_id": match_id, "videos": [], "events": [],
+                "status": "EM CURSO", "started_at": "", "stopped_at": "",
+            })
+            group["status"] = str(live.get("status") or group["status"]).upper()
+            for video in live.get("videos") or []:
+                if isinstance(video, str) and video not in group["videos"]:
+                    group["videos"].append(video)
+        return groups
+
+    def _render_matches_page(self, body) -> None:
+        actions = self._page_card(body, "GRAVAÇÕES COMPLETAS", "Os VODs do Aitum são mantidos como originais. A análise cria uma pasta separada com relatório e clips individuais.")
+        tk.Button(
+            actions, text="ADICIONAR VÍDEO(S) PARA ANALISAR",
+            command=self._choose_video_files_for_analysis,
+            bg="#641421", fg="white", activebackground=RED,
+            relief="flat", bd=0, padx=12, pady=7,
+            font=("Segoe UI", 8, "bold"), cursor="hand2",
+        ).pack(anchor="w", pady=(8, 3))
+
+        groups = self._collect_match_groups()
+        for match_id, group in sorted(groups.items(), reverse=True):
+            analysis = self.match_analysis_status.get(match_id, {})
+            card = self._page_card(
+                body, match_id,
+                f"Estado: {analysis.get('status') or group.get('status') or 'REGISTADA'}",
+            )
+            videos = [path for path in group.get("videos", []) if Path(path).is_file()]
+            if not videos and analysis.get("manifest"):
+                videos = [
+                    value for value in analysis["manifest"].get("input_videos", [])
+                    if isinstance(value, str) and Path(value).is_file()
+                ]
+            if not videos:
+                self._label(card, "Ainda não foi associado um ficheiro de vídeo a esta partida.", 8, AMBER, bg="#0B1018").pack(anchor="w", pady=(6, 0))
+            for video in videos:
+                row = tk.Frame(card, bg="#121A27", padx=8, pady=6)
+                row.pack(fill="x", pady=(5, 0))
+                self._label(row, Path(video).name, 8, TEXT, "bold", bg="#121A27", wraplength=650).pack(side="left", fill="x", expand=True)
+                tk.Button(
+                    row, text="ABRIR",
+                    command=lambda selected=video: self._open_recent_clip(selected),
+                    bg="#263143", fg=TEXT, activebackground="#394A62",
+                    relief="flat", bd=0, padx=8, pady=4,
+                    font=("Segoe UI", 7, "bold"), cursor="hand2",
+                ).pack(side="right", padx=(5, 0))
+            if videos:
+                tk.Button(
+                    card, text="ANALISAR / REANALISAR",
+                    command=lambda selected=list(videos), mid=match_id: self._start_manual_match_analysis(selected, mid),
+                    bg="#193324", fg="#BFFFC5", activebackground="#28543A",
+                    relief="flat", bd=0, padx=10, pady=6,
+                    font=("Segoe UI", 8, "bold"), cursor="hand2",
+                ).pack(anchor="w", pady=(8, 0))
+            if analysis:
+                self._page_value(card, "Vídeos analisados", str(analysis.get("videos_analysed", "—")))
+                self._page_value(card, "Momentos aprovados", str(analysis.get("highlights", "—")))
+                self._page_value(card, "Clips individuais", str(len(analysis.get("clip_files") or [])))
+                if analysis.get("error"):
+                    self._label(card, str(analysis["error"]), 8, RED, bg="#0B1018", wraplength=900).pack(anchor="w", pady=(6, 0))
+        if not groups:
+            self._label(actions, "Ainda não há partidas completas registadas nesta sessão. Também podes selecionar aqui uma gravação antiga para a analisar.", 9, MUTED, bg="#0B1018", wraplength=900).pack(anchor="w", pady=(9, 0))
+
+    def _render_statistics_page(self, body) -> None:
+        self._refresh_session_data()
+        counts = {
+            "KILLS": 0, "DOUBLE KILLS": 0, "TRIPLE KILLS": 0,
+            "SQUAD WIPES": 0, "VICTORIES": 0, "OUTROS EVENTOS": 0,
+        }
+        mapping = {
+            "elimination": "KILLS", "enemy_killed": "KILLS",
+            "headshot": "KILLS", "headshot_elimination": "KILLS",
+            "double_kill": "DOUBLE KILLS", "triple_kill": "TRIPLE KILLS",
+            "squad_wipe": "SQUAD WIPES", "victory": "VICTORIES",
+        }
+        for item in self.session_events:
+            category = str(item.get("category") or "").lower()
+            key = mapping.get(category, "OUTROS EVENTOS")
+            counts[key] += 1
+        clips = len(self.recent_clips)
+        matches = len(self._collect_match_groups())
+        card = self._page_card(body, "RESUMO DA SESSÃO", f"{len(self.session_events)} evento(s) persistidos • {matches} partida(s) registadas • {clips} clip(s) individuais na biblioteca.")
+        for label, value in counts.items():
+            self._page_value(card, label, str(value))
+        self._page_value(card, "CLIPS IA DISPONÍVEIS", str(clips))
+        self._page_value(card, "PARTIDAS COMPLETAS", str(matches))
+        self._page_value(card, "PEDIDOS AITUM NESTA SESSÃO", str(self.clip_count))
+
+    def _render_sources_page(self, body) -> None:
+        card = self._page_card(body, "FONTE QUE O OBSERVER ANALISA", "A lista contém as fontes de imagem devolvidas pelo OBS WebSocket. A fonte pode ser alterada enquanto o Observer está em execução.")
+        self._page_value(card, "Fonte ativa", self.current_source_name, GREEN if self.current_source_name else AMBER)
+        controls = tk.Frame(card, bg="#0B1018")
+        controls.pack(fill="x", pady=(12, 0))
+        self.source_page_combo = ttk.Combobox(
+            controls, state="readonly", width=52, font=("Segoe UI", 9),
+        )
+        self.source_page_combo.pack(side="left", padx=(0, 8), ipady=3)
+        labels = list(self.active_source_options)
+        self.source_page_combo.configure(values=labels)
+        selected = next(
+            (label for label, item in self.active_source_options.items() if item.get("name") == self.current_source_name),
+            "",
+        )
+        if selected:
+            self.source_page_combo.set(selected)
+        self.source_page_apply_button = tk.Button(
+            controls, text="APLICAR FONTE",
+            command=lambda: self._apply_source_to_running_observer(self.source_page_combo),
+            bg="#641421", fg="white", activebackground=RED,
+            relief="flat", bd=0, padx=12, pady=7,
+            font=("Segoe UI", 8, "bold"), cursor="hand2",
+            state="normal" if labels and self.ready else "disabled",
+        )
+        self.source_page_apply_button.pack(side="left")
+        if not labels:
+            self._label(card, "A lista aparece depois de o Observer estabelecer ligação ao OBS.", 8, AMBER, bg="#0B1018").pack(anchor="w", pady=(10, 0))
+
+    def _read_config_snapshot(self) -> dict:
+        try:
+            payload = json.loads(CONFIG.read_text(encoding="utf-8-sig"))
+            return payload if isinstance(payload, dict) else {}
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            return {}
+
+    def _render_ai_page(self, body) -> None:
+        config = self._read_config_snapshot()
+        model = str((config.get("ollama") or {}).get("model") or self.latest_ready.get("ollama_model") or "—")
+        recording = config.get("recording") if isinstance(config.get("recording"), dict) else {}
+        card = self._page_card(body, "MODELO LOCAL", "A análise é feita localmente através de Windows OCR e Ollama; os vídeos originais não são alterados.")
+        self._page_value(card, "Modelo de visão", model, GREEN)
+        self._page_value(card, "Servidor Ollama", str((config.get("ollama") or {}).get("url") or "http://127.0.0.1:11434"))
+        settings = self._page_card(body, "AMOSTRAGEM E JANELA DE CLIPS")
+        for label, key, default in (
+            ("Intervalo OCR (s)", "analysis_interval_seconds", 1.0),
+            ("Intervalo Qwen (s)", "qwen_interval_seconds", 30.0),
+            ("Segundos antes do evento", "before_seconds", 8.0),
+            ("Segundos depois do evento", "after_seconds", 6.0),
+            ("Máximo de highlights por partida", "maximum_highlights", 30),
+        ):
+            self._page_value(settings, label, str(recording.get(key, default)))
+        self._page_value(settings, "Modo de imagem", "Fotograma vertical completo")
+        tk.Button(
+            settings, text="ABRIR CONFIGURAÇÃO AVANÇADA",
+            command=lambda: self._open_file(CONFIG),
+            bg="#263143", fg=TEXT, activebackground="#394A62",
+            relief="flat", bd=0, padx=10, pady=6,
+            font=("Segoe UI", 8, "bold"), cursor="hand2",
+        ).pack(anchor="w", pady=(10, 0))
+
+    def _render_diagnostics_page(self, body) -> None:
+        ready = self.latest_ready
+        status = self.latest_dashboard_status
+        card = self._page_card(body, "LIGAÇÕES E COMPONENTES")
+        self._page_value(card, "OBS WebSocket", "LIGADO" if status.get("aitum_connected", ready.get("aitum_connected")) is True else "SEM CONFIRMAÇÃO", GREEN if status.get("aitum_connected", ready.get("aitum_connected")) is True else AMBER)
+        self._page_value(card, "Fonte OBS", self.current_source_name)
+        self._page_value(card, "Aitum Backtrack", str(status.get("backtrack", ready.get("backtrack", "—"))))
+        self._page_value(card, "Modelo Ollama", str(ready.get("ollama_model") or self._read_config_snapshot().get("ollama", {}).get("model") or "—"))
+        self._page_value(card, "Diretório Aitum", self.recording_directory or self.recording_directory_source or "não identificado", GREEN if self.recording_directory else AMBER)
+        self._page_value(card, "Sessão local", str(self.session_dir or "não identificada"))
+        log_card = self._page_card(body, "REGISTOS RECENTES", "As últimas linhas emitidas pelo processo Observer.")
+        if not self.diagnostic_log:
+            self._label(log_card, "Ainda não foram recebidos registos.", 8, MUTED, bg="#0B1018").pack(anchor="w", pady=(7, 0))
+        for line in self.diagnostic_log[-40:]:
+            color = RED if "ERRO" in line.upper() or "FALH" in line.upper() else MUTED
+            self._label(
+                log_card, line[-260:], 7, color, bg="#0B1018",
+                wraplength=1100, justify="left",
+            ).pack(anchor="w", pady=(2, 0))
+
+    def _render_settings_page(self, body) -> None:
+        config = self._read_config_snapshot()
+        storage = config.get("storage") if isinstance(config.get("storage"), dict) else {}
+        recording = config.get("recording") if isinstance(config.get("recording"), dict) else {}
+        card = self._page_card(body, "LOCALIZAÇÕES")
+        self._page_value(card, "Ficheiro de configuração", str(CONFIG))
+        self._page_value(card, "Pasta de sessões", str(storage.get("directory") or "—"))
+        self._page_value(card, "Pasta de gravação Aitum", self.recording_directory or str(recording.get("directory") or "automática"))
+        self._page_value(card, "Pasta de histórico de clips", str(RECENT_CLIPS_FILE))
+        actions = tk.Frame(card, bg="#0B1018")
+        actions.pack(fill="x", pady=(10, 0))
+        tk.Button(
+            actions, text="ABRIR CONFIG.JSON",
+            command=lambda: self._open_file(CONFIG),
+            bg="#641421", fg="white", activebackground=RED,
+            relief="flat", bd=0, padx=10, pady=6,
+            font=("Segoe UI", 8, "bold"), cursor="hand2",
+        ).pack(side="left", padx=(0, 7))
+        if self.session_dir is not None:
+            tk.Button(
+                actions, text="ABRIR PASTA DA SESSÃO",
+                command=lambda: self._open_directory(self.session_dir),
+                bg="#263143", fg=TEXT, activebackground="#394A62",
+                relief="flat", bd=0, padx=10, pady=6,
+                font=("Segoe UI", 8, "bold"), cursor="hand2",
+            ).pack(side="left")
+
+    def _open_file(self, path: Path) -> None:
+        if not path.is_file():
+            self._set_log(f"Ficheiro não encontrado: {path}", AMBER)
+            return
+        try:
+            if hasattr(os, "startfile"):
+                os.startfile(str(path))  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(path)])
+            else:
+                subprocess.Popen(["xdg-open", str(path)])
+        except OSError as exc:
+            self._set_log(f"Não foi possível abrir {path}: {exc}", RED)
+
+    def _open_directory(self, path: Path) -> None:
+        try:
+            path = path.expanduser()
+            if not path.is_dir():
+                self._set_log(f"Pasta não encontrada: {path}", AMBER)
+                return
+            if hasattr(os, "startfile"):
+                os.startfile(str(path))  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(path)])
+            else:
+                subprocess.Popen(["xdg-open", str(path)])
+        except OSError as exc:
+            self._set_log(f"Não foi possível abrir a pasta: {exc}", RED)
+
+    def _append_match_record(self, payload: dict) -> None:
+        if self.session_dir is None:
+            return
+        try:
+            path = self.session_dir / "matches.jsonl"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(payload, ensure_ascii=False) + "\\n")
+        except OSError as exc:
+            self._set_log(f"Não foi possível guardar o registo da análise manual: {exc}", AMBER)
+
+    def _choose_video_files_for_analysis(self) -> None:
+        selected = filedialog.askopenfilenames(
+            parent=self.root,
+            title="Selecionar gravações completas para analisar",
+            filetypes=[
+                ("Vídeos suportados", "*.mp4 *.mkv *.mov *.m4v *.ts *.avi"),
+                ("Todos os ficheiros", "*.*"),
+            ],
+        )
+        videos = [Path(value) for value in selected if value]
+        if not videos:
+            return
+        match_id = "MANUAL-" + datetime.now().strftime("%Y%m%d-%H%M%S")
+        self._start_manual_match_analysis(videos, match_id)
+
+    def _start_manual_match_analysis(self, videos: list[str | Path], match_id: str) -> None:
+        files = [Path(value).expanduser().resolve() for value in videos]
+        files = [value for value in files if value.is_file()]
+        if not files:
+            self._set_log("Não foram encontrados vídeos válidos para analisar.", RED)
+            return
+        if match_id in self.manual_analysis_active:
+            self._set_log(f"A partida {match_id} já está em análise.", AMBER)
+            return
+        config = self._read_config_snapshot()
+        ollama = config.get("ollama") if isinstance(config.get("ollama"), dict) else {}
+        recording = config.get("recording") if isinstance(config.get("recording"), dict) else {}
+        model = str(ollama.get("model") or "qwen3-vl:4b-instruct")
+        if self.session_dir is None:
+            storage = config.get("storage") if isinstance(config.get("storage"), dict) else {}
+            base = Path(os.path.expandvars(str(storage.get("directory") or (Path.home() / "Videos" / "DMGhostClipperObserver")))).expanduser()
+            self.session_dir = base / "ManualAnalyses"
+        output_dir = (
+            self.session_dir / "matches" / match_id
+            / ("manual-analysis-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
+        )
+        try:
+            command = build_match_analyzer_command(
+                sys.executable,
+                HERE / "auto_highlights.py",
+                files,
+                output_dir,
+                model,
+                interval=float(recording.get("analysis_interval_seconds", 1.0)),
+                qwen_interval=float(recording.get("qwen_interval_seconds", 30.0)),
+                before=float(recording.get("before_seconds", 8.0)),
+                after=float(recording.get("after_seconds", 6.0)),
+                maximum_highlights=int(recording.get("maximum_highlights", 30)),
+            )
+        except Exception as exc:
+            self._set_log(f"Não foi possível preparar a análise: {exc}", RED)
+            return
+
+        self.manual_analysis_active.add(match_id)
+        self._append_match_record({
+            "match_id": match_id,
+            "event": "manual_analysis_started",
+            "observed_at": datetime.now().astimezone().isoformat(),
+            "videos": [str(value) for value in files],
+            "output_dir": str(output_dir),
+        })
+        self._set_log(f"A iniciar análise manual de {len(files)} vídeo(s) com {model}...", AMBER)
+        self.messages.put(("manual_analysis_started", {"match_id": match_id, "videos": [str(value) for value in files]}))
+
+        def worker() -> None:
+            log_path = output_dir / "analysis-process.log"
+            try:
+                output_dir.mkdir(parents=True, exist_ok=True)
+                (output_dir / "analysis-job.json").write_text(
+                    json.dumps({
+                        "match_id": match_id,
+                        "created_at": datetime.now().astimezone().isoformat(),
+                        "input_videos": [str(value) for value in files],
+                        "command": command,
+                        "model": model,
+                        "recording_settings": recording,
+                    }, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+                code = run_match_analyzer(command, log_path)
+                reports = sorted(
+                    output_dir.glob("analysis-*/report.json"),
+                    key=lambda item: item.stat().st_mtime_ns,
+                )
+                report_path = reports[-1] if reports else None
+                if code != 0 or report_path is None:
+                    try:
+                        tail = "\\n".join(log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-30:])
+                    except OSError:
+                        tail = ""
+                    raise RuntimeError(f"Analisador terminou com código {code} ou sem report.json. {tail[-3500:]}")
+                report = json.loads(report_path.read_text(encoding="utf-8"))
+                clip_files = [
+                    str(value) for value in report.get("individual_clips", [])
+                    if isinstance(value, str) and Path(value).is_file()
+                ]
+                self.messages.put(("manual_analysis_result", {
+                    "status": "completed",
+                    "match_id": match_id,
+                    "videos": [str(value) for value in files],
+                    "clip_files": clip_files,
+                    "highlights": len(report.get("selected_highlights", [])),
+                    "videos_analysed": len(report.get("videos", [])),
+                    "qwen_failed_sheets": int(report.get("qwen_failed_sheets", 0)),
+                    "report": str(report_path),
+                    "output_dir": str(output_dir),
+                }))
+            except Exception as exc:
+                self.messages.put(("manual_analysis_result", {
+                    "status": "failed",
+                    "match_id": match_id,
+                    "videos": [str(value) for value in files],
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "log": str(log_path),
+                    "output_dir": str(output_dir),
+                }))
+
+        threading.Thread(
+            target=worker, daemon=False,
+            name=f"manual-match-analysis-{match_id}",
+        ).start()
+
     def _write_recording_control(
         self,
         action: str = "none",
@@ -1700,6 +2334,8 @@ class ObserverDashboard:
         labels = list(self.active_source_options)
         if self.active_source_combo is not None:
             self.active_source_combo.configure(values=labels)
+        if self.source_page_combo is not None:
+            self.source_page_combo.configure(values=labels)
         self.pending_source_name = None
         self._set_current_source_name(current_source)
         if self.active_source_apply_button is not None:
@@ -1708,14 +2344,15 @@ class ObserverDashboard:
                 text="APLICAR FONTE",
             )
 
-    def _apply_source_to_running_observer(self) -> None:
+    def _apply_source_to_running_observer(self, combo: ttk.Combobox | None = None) -> None:
+        combo = combo or self.active_source_combo
         if self.process is None or self.process.poll() is not None:
             self._set_log("O Observer não está em execução.", AMBER)
             return
-        if self.active_source_combo is None:
+        if combo is None:
             self._set_log("O seletor de fonte ainda não está disponível.", AMBER)
             return
-        selected = self.active_source_options.get(self.active_source_combo.get())
+        selected = self.active_source_options.get(combo.get())
         if not selected:
             self._set_log("Escolhe uma fonte de imagem da lista do OBS.", AMBER)
             return
@@ -1728,11 +2365,13 @@ class ObserverDashboard:
             return
 
         self.pending_source_name = source_name
-        if self.active_source_apply_button is not None:
-            self.active_source_apply_button.configure(
-                state="disabled",
-                text="A APLICAR...",
-            )
+        target_button = (
+            self.source_page_apply_button
+            if combo is self.source_page_combo
+            else self.active_source_apply_button
+        )
+        if target_button is not None:
+            target_button.configure(state="disabled", text="A APLICAR...")
         if self._write_recording_control(source_name=source_name):
             self._set_log(
                 f"A validar e a mudar a análise para '{source_name}'...",
@@ -1741,11 +2380,8 @@ class ObserverDashboard:
         else:
             self.pending_source_name = None
             self._set_current_source_name(self.current_source_name)
-            if self.active_source_apply_button is not None:
-                self.active_source_apply_button.configure(
-                    state="normal",
-                    text="APLICAR FONTE",
-                )
+            if target_button is not None:
+                target_button.configure(state="normal", text="APLICAR FONTE")
 
     def _apply_loaded_sources(self, payload: dict) -> None:
         options = payload.get("options") or []
