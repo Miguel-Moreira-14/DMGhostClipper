@@ -2551,6 +2551,43 @@ class ObserverDashboard:
                 elif kind == "clip_thumbnail_error":
                     clip_path, _error = value
                     self.clip_thumbnail_pending.discard(str(clip_path))
+                elif kind == "manual_analysis_started":
+                    self._set_log(
+                        f"A analisar manualmente a gravação: {value.get('match_id')}",
+                        AMBER,
+                    )
+                elif kind == "manual_analysis_result":
+                    match_id = str(value.get("match_id") or "")
+                    self.manual_analysis_active.discard(match_id)
+                    self.match_analysis_status[match_id] = dict(value)
+                    self._append_match_record({
+                        "match_id": match_id,
+                        "event": "analysis_" + str(value.get("status") or "failed"),
+                        "observed_at": datetime.now().astimezone().isoformat(),
+                        "videos": value.get("videos") or [],
+                        "output_dir": value.get("output_dir") or "",
+                        "report": value.get("report"),
+                        "clip_files": value.get("clip_files") or [],
+                        "error": value.get("error"),
+                        "highlights": value.get("highlights", 0),
+                    })
+                    if value.get("status") == "completed":
+                        clip_files = value.get("clip_files") or []
+                        added = self._add_recent_clips(clip_files)
+                        self.clip_count += len(added)
+                        self._set_clip_count()
+                        self._set_log(
+                            f"Análise manual concluída: {value.get('highlights', 0)} momento(s), "
+                            f"{len(added)} clip(s) novo(s).",
+                            GREEN,
+                        )
+                    else:
+                        self._set_log(
+                            f"Falha na análise manual: {value.get('error') or value.get('log') or 'ver log'}",
+                            RED,
+                        )
+                    if self.active_page == "matches":
+                        self._render_secondary_page("matches")
                 elif kind == "sources_loaded":
                     self._apply_loaded_sources(value)
                 elif kind == "sources_error":
@@ -2568,11 +2605,22 @@ class ObserverDashboard:
         self.root.after(100, self._poll_messages)
 
     def _handle_line(self, line: str) -> None:
+        self.diagnostic_log.append(str(line))
+        if len(self.diagnostic_log) > 180:
+            self.diagnostic_log = self.diagnostic_log[-180:]
         parsed = parse_dashboard_line(line)
         if parsed is not None:
             event, payload = parsed
             if event == "DASHBOARD_READY":
                 self.ready = True
+                self.latest_ready = dict(payload)
+                self.latest_dashboard_status = dict(payload)
+                self.session_dir = (
+                    Path(str(payload["run_directory"])).expanduser()
+                    if payload.get("run_directory") else None
+                )
+                if self.session_dir is not None:
+                    self._refresh_session_data()
                 self.stop_file = Path(payload["stop_file"]) if payload.get("stop_file") else None
                 self.mode_file = Path(payload["mode_file"]) if payload.get("mode_file") else None
                 self.recording_mode = str(payload.get("recording_mode") or "backtrack")
@@ -2606,7 +2654,10 @@ class ObserverDashboard:
                 self.stop_button.configure(state="normal")
                 self._set_log("Observer iniciado e ligado ao OBS.", GREEN)
             elif event == "DASHBOARD_STATUS":
+                self.latest_dashboard_status = dict(payload)
                 self._apply_status(payload)
+                if self.active_page in {"monitoring", "diagnostics"}:
+                    self._render_secondary_page(self.active_page)
             elif event == "DASHBOARD_SOURCE":
                 source_status = str(payload.get("status") or "")
                 if source_status == "changed":
@@ -2625,25 +2676,27 @@ class ObserverDashboard:
                             f"Observer agora analisa '{source_name}'. Backtrack e gravação mantidos.",
                             GREEN,
                         )
-                    if self.active_source_apply_button is not None:
-                        self.active_source_apply_button.configure(
-                            state="normal",
-                            text="APLICAR FONTE",
-                        )
+                    for button in (self.active_source_apply_button, self.source_page_apply_button):
+                        if button is not None:
+                            button.configure(state="normal", text="APLICAR FONTE")
+                    if self.active_page == "sources":
+                        self._render_secondary_page("sources")
                 else:
                     self.pending_source_name = None
                     self._set_current_source_name(self.current_source_name)
-                    if self.active_source_apply_button is not None:
-                        self.active_source_apply_button.configure(
-                            state="normal",
-                            text="APLICAR FONTE",
-                        )
+                    for button in (self.active_source_apply_button, self.source_page_apply_button):
+                        if button is not None:
+                            button.configure(state="normal", text="APLICAR FONTE")
                     self._set_log(
                         str(payload.get("error") or "Não foi possível mudar a fonte OBS."),
                         RED,
                     )
+                    if self.active_page == "sources":
+                        self._render_secondary_page("sources")
             elif event == "DASHBOARD_EVENT":
                 self._add_event(payload)
+                if self.active_page == "events":
+                    self._render_secondary_page("events")
             elif event == "DASHBOARD_BATCH":
                 if payload.get("clear") is True:
                     self._clear_batch()
@@ -2664,6 +2717,10 @@ class ObserverDashboard:
             elif event == "DASHBOARD_MATCH":
                 status = str(payload.get("status") or "")
                 match_id = str(payload.get("match_id") or "")
+                if match_id:
+                    self.live_match_status[match_id] = dict(payload)
+                if self.active_page == "matches":
+                    self._render_secondary_page("matches")
                 if status == "match_started":
                     self._set_status("recording", False, "INÍCIO DETETADO")
                     self._set_log(
@@ -2719,6 +2776,9 @@ class ObserverDashboard:
                     )
             elif event == "DASHBOARD_MATCH_ANALYSIS":
                 status = str(payload.get("status") or "")
+                match_id = str(payload.get("match_id") or "")
+                if match_id:
+                    self.match_analysis_status[match_id] = dict(payload)
                 if status == "started":
                     self.timer_title.configure(text="ANÁLISE IA  /  PARTIDA COMPLETA")
                     self.timer_caption.configure(text="Windows OCR e Qwen local a procurar os melhores momentos.")
@@ -2741,8 +2801,9 @@ class ObserverDashboard:
                     self.clip_count += created
                     self._set_clip_count()
                     self._set_log(
-                        f"Análise concluída: {created} clips individuais criados "
-                        f"({len(added_clips)} atalhos novos no painel).",
+                        f"Análise concluída: {payload.get('highlights', 0)} momento(s) "
+                        f"em {payload.get('videos_analysed', 0)} vídeo(s); "
+                        f"{created} clip(s) individual(is) gerado(s).",
                         GREEN,
                     )
                 elif status == "failed":
@@ -2750,6 +2811,30 @@ class ObserverDashboard:
                         f"Falha na análise da partida: {payload.get('error') or payload.get('log') or 'ver log'}",
                         RED,
                     )
+                if self.active_page == "matches":
+                    self._render_secondary_page("matches")
+                if status == "completed":
+                    self._append_match_record({
+                        "match_id": match_id,
+                        "event": "analysis_completed",
+                        "observed_at": datetime.now().astimezone().isoformat(),
+                        "videos": payload.get("videos") or [],
+                        "clip_files": payload.get("clip_files") or [],
+                        "report": payload.get("report"),
+                        "highlights": payload.get("highlights", 0),
+                        "videos_analysed": payload.get("videos_analysed", 0),
+                        "qwen_failed_sheets": payload.get("qwen_failed_sheets", 0),
+                    })
+                elif status == "failed":
+                    self._append_match_record({
+                        "match_id": match_id,
+                        "event": "analysis_failed",
+                        "observed_at": datetime.now().astimezone().isoformat(),
+                        "videos": payload.get("videos") or [],
+                        "error": payload.get("error") or payload.get("log") or "",
+                        "log": payload.get("log"),
+                        "output_dir": payload.get("output_dir"),
+                    })
             elif event == "DASHBOARD_STOPPED":
                 self._set_log("Observer parado.", AMBER)
             return
@@ -2765,6 +2850,7 @@ class ObserverDashboard:
             self._set_log(line, AMBER)
 
     def _apply_status(self, payload: dict) -> None:
+        self.latest_dashboard_status = dict(payload)
         self._set_status("observer", payload.get("observer") is True, "ONLINE" if payload.get("observer") else "PARADO")
         if "backtrack_auto_start" in payload:
             auto_start = payload.get("backtrack_auto_start")
