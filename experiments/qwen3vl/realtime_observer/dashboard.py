@@ -300,7 +300,6 @@ class ObserverDashboard:
         }
         self.detection_count_labels: dict[str, tk.Label] = {}
         self.detection_bars: dict[str, tuple[tk.Canvas, int]] = {}
-        self.event_counter = 0
         self.recent_clips = load_recent_clip_paths(RECENT_CLIPS_FILE)
         self.clip_canvas: tk.Canvas | None = None
         self.clip_inner: tk.Frame | None = None
@@ -536,11 +535,10 @@ class ObserverDashboard:
         )
         orb.bind("<Configure>", self._draw_observer_orb)
 
-        # Recording selection is visible here. Backtrack is active in this version;
-        # full-match recording is shown transparently as the next integration.
+        # Backtrack and Full Match remain directly controllable from this panel.
         mode_box = tk.Frame(center, bg="#111722", padx=12, pady=10, highlightthickness=1, highlightbackground="#6A2331")
         mode_box.pack(fill="x", pady=(0, 10))
-        self._label(mode_box, "MODO DE GRAVAÇÃO", 8, MUTED, "bold", bg=PANEL_ALT).pack(anchor="w")
+        self._label(mode_box, "MODO DE GRAVAÇÃO", 8, MUTED, "bold", bg="#111722").pack(anchor="w")
         mode_row = tk.Frame(mode_box, bg=PANEL_ALT)
         mode_row.pack(fill="x", pady=(8, 5))
         backtrack_mode = tk.Frame(mode_row, bg="#351019", highlightthickness=1, highlightbackground=RED, padx=10, pady=8)
@@ -1688,7 +1686,7 @@ class ObserverDashboard:
         dot, main, detail = self.status_widgets["clips"]
         main.configure(text=str(self.clip_count), fg=TEXT)
         dot.configure(fg=GREEN)
-        detail.configure(text="Clips analisados / gerados")
+        detail.configure(text="Pedidos Aitum + clips IA")
 
     def _set_batch(self, payload: dict) -> None:
         remaining = max(0.0, float(payload.get("remaining_seconds", 10.0)))
@@ -1720,7 +1718,6 @@ class ObserverDashboard:
 
     def _add_event(self, payload: dict) -> None:
         category = str(payload.get("category", "unknown")).lower()
-        self.event_counter += 1
         if category in {"elimination", "enemy_killed", "headshot", "headshot_elimination"}:
             self.detection_counts["kills"] += 1
         elif category == "double_kill":
