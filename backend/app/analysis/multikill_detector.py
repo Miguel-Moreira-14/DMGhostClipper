@@ -115,3 +115,29 @@ def group_kills(
 
     emit()
     return groups
+
+
+def clip_events_for_sequences(events, groups):
+    """Return one clip candidate per sequence plus ungrouped standalone highlights.
+
+    Child eliminations remain in the event ledger/statistics, but are omitted
+    from the clip candidate list when a sequence already represents them.
+    HUD multi-kill banners are modifiers only and never become standalone clips.
+    """
+    grouped_kill_ids = {
+        child_id
+        for group in groups
+        for child_id in group.child_ids
+    }
+    banner_categories = {
+        "double_kill", "triple_kill", "quad_kill", "multi_kill"
+    }
+    standalone = [
+        event
+        for event in events
+        if not (
+            event.category == "kill" and event.id in grouped_kill_ids
+        )
+        and event.category not in banner_categories
+    ]
+    return standalone + list(groups)
