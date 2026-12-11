@@ -58,9 +58,13 @@ def evaluate_analysis(engine, analysis, tolerance=5, reviews=None):
         else: raise ValueError('Este vídeo não tem uma referência humana associada. Resultados disponíveis para revisão, sem métricas de precisão/recall.')
     import copy
     analysis=copy.deepcopy(analysis)
+    multi_kill_categories = {
+        'double_kill', 'triple_kill', 'quad_kill', 'multi_kill'
+    }
     for candidate in analysis['candidates']:
-        if candidate['category'] in {'double_kill','triple_kill'}:
-            candidate['subtype']=candidate['category'];candidate['category']='multi_kill'
+        if candidate['category'] in multi_kill_categories:
+            candidate['subtype']=candidate['category']
+            candidate['category']='multi_kill'
     reviews=load_reviews(engine,analysis['id']) if reviews is None else reviews
     report=evaluate(reference,analysis['candidates'],analysis['summary'].get('vision_windows',[]),tolerance,reviews)
     for row in report['events']:
@@ -70,22 +74,33 @@ def evaluate_analysis(engine, analysis, tolerance=5, reviews=None):
             evidence=candidate.get('evidence',[])
             combat=candidate.get('combat_event',{})
             if combat.get('confidence',{}).get('components',{}).get('attribution_conflict'): continue
-            if row.get('subtype') and combat.get('category') in {'double_kill','triple_kill'} and combat['category']!=row['subtype']:continue
+            if row.get('subtype') and combat.get('category') in multi_kill_categories and combat['category']!=row['subtype']:continue
             for e in evidence:
                 # Relevant evidence must itself be temporally near, not just a long clip.
                 if abs(e.get('time',candidate['start'])-row['time_seconds'])>tolerance: continue
                 if e.get('kind') not in {'ocr','vision_model','transcript'}: continue
                 if not (e.get('hud_text') or e.get('detail')): continue
-                if row.get('subtype')=='double_kill':
+                if row.get('subtype') in multi_kill_categories:
                     import re
                     text=e.get('hud_text','')+' '+e.get('detail','')
-                    computed=(combat.get('origin')=='computed_group' and len(combat.get('child_ids',[]))==2)
-                    if not computed and not re.search(r'double\s*kill|dupla|matei dois',text,re.I): continue
-                if row.get('subtype')=='triple_kill':
-                    import re
-                    text=e.get('hud_text','')+' '+e.get('detail','')
-                    computed=(combat.get('origin')=='computed_group' and len(combat.get('child_ids',[]))==3)
-                    if not computed and not re.search(r'triple\s*kill|tripla|matei tr[eê]s',text,re.I):continue
+                    child_count=len(combat.get('child_ids',[]))
+                    computed=(
+                        combat.get('origin')=='computed_group'
+                        and (
+                            (row['subtype']=='double_kill' and child_count==2)
+                            or (row['subtype']=='triple_kill' and child_count==3)
+                            or (row['subtype']=='quad_kill' and child_count==4)
+                            or (row['subtype']=='multi_kill' and child_count>=5)
+                        )
+                    )
+                    patterns={
+                        'double_kill':r'double\s*kill|dupla|matei dois',
+                        'triple_kill':r'triple\s*kill|tripla|matei tr[eê]s',
+                        'quad_kill':r'quad\s*kill|quadrupla|matei quatro',
+                        'multi_kill':r'(?:penta|multi)\s*kill|cinco ou mais',
+                    }
+                    if not computed and not re.search(patterns[row['subtype']],text,re.I):
+                        continue
                 compatible.append(candidate['id']); break
         row['compatible_evidence_candidate_ids']=compatible
     compatible_pairs={(c,r['id']) for r in report['events'] for c in r['compatible_evidence_candidate_ids']}
