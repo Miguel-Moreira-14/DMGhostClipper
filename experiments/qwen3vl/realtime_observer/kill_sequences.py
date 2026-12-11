@@ -27,7 +27,9 @@ def sequence_category(count: int) -> str:
 def is_individual_elimination(result: dict[str, Any] | None) -> bool:
     if not isinstance(result, dict) or result.get("decision") != "save_clip":
         return False
-    return str(result.get("category", "")).casefold() in {"elimination", "kill"}
+    return str(result.get("category", "")).casefold() in {
+        "elimination", "kill", "headshot_elimination"
+    }
 
 
 def has_individual_kill_signal(candidate: dict[str, Any]) -> bool:
