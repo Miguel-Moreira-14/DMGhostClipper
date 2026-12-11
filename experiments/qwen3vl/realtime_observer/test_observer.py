@@ -28,6 +28,7 @@ from observer import (
     individual_kill_signature,
     should_split_active_kill_candidate,
     set_aitum_backtrack_state,
+    save_kill_sequence,
 )
 
 
@@ -357,6 +358,97 @@ class RealtimeObserverTests(unittest.TestCase):
         self.assertEqual(record["aitum_canvas_width"], 1080)
         self.assertEqual(record["aitum_canvas_height"], 1920)
         self.assertTrue(record["requested_at"])
+
+
+    def test_benchmark_clip_request_never_contacts_aitum(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        class ForbiddenAitum:
+            def get_aitum_status(self, width, height):
+                raise AssertionError("O benchmark não pode consultar nem alterar o Aitum.")
+
+            def save_aitum_backtrack(self, width, height):
+                raise AssertionError("O benchmark não pode pedir clips ao Aitum.")
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            requested = request_aitum_clip(
+                ForbiddenAitum(),
+                {
+                    "event_id": "SEQ-TEST",
+                    "sequence_id": "SEQ-TEST",
+                    "clip_id": "CLIP-TEST",
+                    "clip_category": "double_kill",
+                    "event_ids": ["K1", "K2"],
+                    "event_count": 2,
+                },
+                root,
+                {"canvas_width": 1080, "canvas_height": 1920},
+                benchmark_mode=True,
+            )
+            record = json.loads(
+                (root / "events.jsonl").read_text(encoding="utf-8").strip()
+            )
+
+        self.assertFalse(requested)
+        self.assertFalse(record["clip_save_requested"])
+        self.assertTrue(record["clip_request_suppressed"])
+        self.assertEqual(record["clip_save_backend"], "benchmark_dry_run")
+        self.assertEqual(record["event_count"], 2)
+
+    def test_save_kill_sequence_benchmark_persists_sequence_without_aitum(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        class ForbiddenAitum:
+            def get_aitum_status(self, width, height):
+                raise AssertionError("Não devia contactar o Aitum no benchmark.")
+
+            def save_aitum_backtrack(self, width, height):
+                raise AssertionError("Não devia pedir um clip ao Aitum no benchmark.")
+
+        sequence = {
+            "record_type": "sequence",
+            "sequence_id": "SEQ-BENCH-01",
+            "event_id": "SEQ-BENCH-01",
+            "category": "double_kill",
+            "clip_category": "double_kill",
+            "event_count": 2,
+            "event_ids": ["K1", "K2"],
+            "event_details": [],
+            "modifiers": [],
+            "start_observed_at": "2026-12-11T12:00:00+00:00",
+            "end_observed_at": "2026-12-11T12:00:02+00:00",
+            "start_seconds": 300,
+            "end_seconds": 302,
+            "gap_seconds": 5.0,
+            "clip_id": "CLIP-BENCH-01",
+        }
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            save_kill_sequence(
+                ForbiddenAitum(),
+                sequence,
+                root,
+                {"canvas_width": 1080, "canvas_height": 1920},
+                benchmark_mode=True,
+            )
+            sequence_rows = [
+                json.loads(line)
+                for line in (root / "sequences.jsonl").read_text(encoding="utf-8").splitlines()
+            ]
+            clip_row = json.loads(
+                (root / "events.jsonl").read_text(encoding="utf-8").strip()
+            )
+
+        self.assertEqual(sequence_rows[0]["category"], "double_kill")
+        self.assertEqual(sequence_rows[0]["event_ids"], ["K1", "K2"])
+        self.assertEqual(sequence_rows[1]["status"], "benchmark_request_suppressed")
+        self.assertTrue(clip_row["clip_request_suppressed"])
 
     def test_aitum_clip_request_refuses_inactive_backtrack(self):
         import tempfile
