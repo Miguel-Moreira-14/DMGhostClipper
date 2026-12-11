@@ -88,6 +88,26 @@ class ObsWebSocketTests(unittest.TestCase):
         self.assertTrue(result["success"])
         call.assert_called_once_with("stop_recording", {"width": 1080, "height": 1920})
 
+
+    def test_get_media_input_status_reads_source_position(self):
+        client = object.__new__(__import__("obs_ws").ObsWebSocket)
+        status = {
+            "mediaState": "OBS_MEDIA_STATE_PLAYING",
+            "mediaCursor": 12345,
+            "mediaDuration": 900010,
+        }
+        with patch.object(client, "request", return_value=status) as request:
+            self.assertEqual(client.get_media_input_status("DMG_V6_BENCHMARK_VOD"), status)
+        request.assert_called_once_with(
+            "GetMediaInputStatus",
+            {"inputName": "DMG_V6_BENCHMARK_VOD"},
+        )
+
+    def test_get_media_input_status_rejects_empty_source_name(self):
+        client = object.__new__(__import__("obs_ws").ObsWebSocket)
+        with self.assertRaises(ValueError):
+            client.get_media_input_status(" ")
+
     def test_get_record_directory_requires_path_from_obs(self):
         client = object.__new__(__import__("obs_ws").ObsWebSocket)
         with patch.object(client, "request", return_value={"recordDirectory": "D:/Recordings"}):
