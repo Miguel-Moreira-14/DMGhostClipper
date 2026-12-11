@@ -29,6 +29,7 @@ from observer import (
     should_split_active_kill_candidate,
     set_aitum_backtrack_state,
     save_kill_sequence,
+    should_retry_with_more_output_tokens,
 )
 
 
@@ -318,6 +319,24 @@ class RealtimeObserverTests(unittest.TestCase):
     def test_auto_save_is_default_and_observe_only_is_explicit_opt_out(self):
         self.assertTrue(auto_save_enabled(observe_only=False))
         self.assertFalse(auto_save_enabled(observe_only=True))
+
+
+    def test_truncated_qwen_response_is_retried_with_larger_output_budget(self):
+        self.assertTrue(
+            should_retry_with_more_output_tokens(
+                {"done_reason": "length"}, 128, 256
+            )
+        )
+        self.assertFalse(
+            should_retry_with_more_output_tokens(
+                {"done_reason": "stop"}, 128, 256
+            )
+        )
+        self.assertFalse(
+            should_retry_with_more_output_tokens(
+                {"done_reason": "length"}, 256, 256
+            )
+        )
 
     def test_aitum_obs33_compatible_version_check(self):
         self.assertTrue(version_at_least("1.6.8", (1, 6, 7)))
