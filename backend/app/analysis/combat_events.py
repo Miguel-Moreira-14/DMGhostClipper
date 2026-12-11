@@ -57,7 +57,7 @@ class Evidence(Contract):
 
 class CombatEvent(Contract):
     id: str
-    category: Literal['kill', 'double_kill', 'triple_kill', 'team_wipe']
+    category: Literal['kill', 'double_kill', 'triple_kill', 'quad_kill', 'multi_kill', 'team_wipe']
     action_time: float | None = None
     notification_time: float
     uncertainty_interval: tuple[float, float]
@@ -88,8 +88,14 @@ def evidence(obs):
 
 
 def candidate(event, duration):
-    t = event.action_time if event.action_time is not None else event.notification_time
-    return dict(start=max(0, t-4), end=min(duration, t+6), category=event.category,
+    if event.origin == 'computed_group':
+        # Cover the full chain, not just the final notification.
+        start = max(0, event.uncertainty_interval[0] - 4)
+        end = min(duration, event.uncertainty_interval[1] + 6)
+    else:
+        t = event.action_time if event.action_time is not None else event.notification_time
+        start, end = max(0, t - 4), min(duration, t + 6)
+    return dict(start=start, end=end, category=event.category,
         reason=('Grupo temporal de eliminações distintas.' if event.origin == 'computed_group' else
                 'Notificação específica do HUD acompanhada temporalmente.') + ' Requer revisão humana.',
         confidence=event.confidence.score, uncertain=True, method='combat-v4 / '+event.origin,
