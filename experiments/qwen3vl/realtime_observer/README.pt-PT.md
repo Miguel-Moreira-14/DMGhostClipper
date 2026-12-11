@@ -234,3 +234,22 @@ A primeira versão guarda um rasto de evidências e decisões, mas **não altera
 - A palavra-passe OBS é pedida em cada sessão e nunca é gravada no config nem nos logs.
 - A gravação automática é o comportamento normal; usa -ObserveOnly para observar sem guardar clips.
 - Não importa módulos da aplicação de produção nem acede à base de dados original.
+
+
+---
+
+## V6 — Eliminações, sequências e clips
+
+O Observer mantém agora três entidades separadas:
+
+1. **Eliminação:** cada aviso individual aprovado é registado com o seu event_id em events.jsonl.
+2. **Sequência:** duas ou mais eliminações pertencem à mesma sequência quando o intervalo entre eliminações consecutivas é de, no máximo, 5 segundos. A sequência é guardada em sequences.jsonl com sequence_id, categoria e os IDs individuais.
+3. **Clip:** uma sequência fechada origina um único pedido ao Backtrack Aitum, identificado com clip_id e associado ao sequence_id.
+
+As categorias são double_kill (2), triple_kill (3), quad_kill (4) e multi_kill (5 ou mais). Uma eliminação sem outra eliminação dentro da janela continua a poder originar um clip individual.
+
+Os banners HUD DOUBLE KILL e TRIPLE KILL são **modificadores/evidência**, nunca eliminações adicionais. Um banner isolado não cria uma sequência nem um clip. Quando existe também um aviso individual de eliminação no mesmo candidato OCR, o aviso individual é contado uma vez e o banner fica associado como modificador.
+
+A sequência só fecha quando passam **mais de 5 segundos** sem uma nova eliminação; exatamente 5 segundos continua a permitir outro abate na mesma sequência. A janela é medida entre os instantes de deteção das eliminações consecutivas, não pelo tempo total da sequência.
+
+A confirmação de pedido do Aitum não significa que o MP4 final já esteja escrito. O Observer regista clip_save_requested; a confirmação do ficheiro continua dependente da pasta Backtrack Recording Path e do processo de análise posterior.
