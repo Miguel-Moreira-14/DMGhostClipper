@@ -7,6 +7,7 @@ from observer import (
     extract_ocr_words,
     is_menu_or_map_screen,
     hud_trigger_result,
+    has_confirmed_elimination_card,
     normalize_hud_text,
     parse_qwen_response,
     prepare_qwen_images,
@@ -291,6 +292,28 @@ class RealtimeObserverTests(unittest.TestCase):
         }
         self.assertTrue(
             should_split_active_kill_candidate(active, "2ND KILL", ["ordinal_kill"])
+        )
+
+    def test_ordinal_to_generic_elimination_text_does_not_split_same_kill_card(self):
+        active = {
+            "signals": ["ordinal_kill"],
+            "individual_kill_signature": "ORDINAL:70THKILL",
+        }
+        self.assertFalse(
+            should_split_active_kill_candidate(
+                active, "100 ELIMINATION", ["elimination"]
+            )
+        )
+
+    def test_different_victim_names_split_kill_candidates(self):
+        active = {
+            "signals": ["enemy_killed"],
+            "individual_kill_signature": individual_kill_signature("ENEMY KILLED: PlayerA"),
+        }
+        self.assertTrue(
+            should_split_active_kill_candidate(
+                active, "ENEMY KILLED: PlayerB", ["enemy_killed"]
+            )
         )
 
     def test_same_kill_notice_with_changing_xp_does_not_split(self):
@@ -596,6 +619,74 @@ class RealtimeObserverTests(unittest.TestCase):
             "signals": ["headshot"],
             "ocr_text": "HEADSHOT",
         }))
+
+    def test_lower_centre_eliminated_kill_card_confirms_elimination(self):
+        candidate = {
+            "signals": ["enemy_downed", "headshot"],
+            "ocr_text": "ENEMY DOWNED PlayerA\\nHEADSHOT\\nELIMINATED: PlayerA",
+            "ocr_word_boxes": [{
+                "text": "ELIMINATED",
+                "x_norm": 0.4188,
+                "y_norm": 0.7911,
+            }],
+        }
+        self.assertTrue(has_confirmed_elimination_card(candidate))
+        result = hud_trigger_result(candidate)
+        self.assertIsNotNone(result)
+        self.assertEqual(result["decision"], "save_clip")
+        self.assertEqual(result["category"], "elimination")
+
+    def test_eliminated_word_outside_lower_centre_does_not_confirm(self):
+        candidate = {
+            "signals": ["headshot"],
+            "ocr_text": "HEADSHOT\\nELIMINATED",
+            "ocr_word_boxes": [{
+                "text": "ELIMINATED",
+                "x_norm": 0.4188,
+                "y_norm": 0.40,
+            }],
+        }
+        self.assertFalse(has_confirmed_elimination_card(candidate))
+        self.assertIsNone(hud_trigger_result(candidate))
+
+    def test_scoreboard_suppresses_lower_centre_eliminated_kill_card(self):
+        candidate = {
+            "signals": ["headshot"],
+            "ocr_text": "MATCH STATUS SCOREBOARD GULAG TIMER CIRCLE TIMER HEADSHOT ELIMINATED",
+            "ocr_word_boxes": [{
+                "text": "ELIMINATED",
+                "x_norm": 0.4188,
+                "y_norm": 0.7911,
+            }],
+        }
+        self.assertFalse(has_confirmed_elimination_card(candidate))
+        self.assertIsNone(hud_trigger_result(candidate))
+
+    def test_finalization_routes_kill_card_even_when_enemy_downed_is_also_present(self):
+        import tempfile
+        from concurrent.futures import ThreadPoolExecutor
+        from pathlib import Path
+
+        candidate = {
+            "event_id": "EVT-KILL-CARD",
+            "observed_at": "2026-12-11T20:01:00+00:00",
+            "elapsed_seconds": 398.297,
+            "ocr_text": "ENEMY DOWNED PlayerA\\nHEADSHOT\\nELIMINATED: PlayerA",
+            "signals": ["enemy_downed", "headshot"],
+            "ocr_word_boxes": [{
+                "text": "ELIMINATED",
+                "x_norm": 0.4188,
+                "y_norm": 0.7911,
+            }],
+        }
+        pending = []
+        with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(max_workers=1) as executor:
+            finalize_candidate(
+                candidate, executor, default_config(), pending, 1, Path(folder), False
+            )
+        self.assertEqual(candidate["decision_source"], "hud_ocr")
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0][0].result()["category"], "elimination")
 
     def test_qwen_image_preparation_sends_one_resized_frame(self):
         import base64
