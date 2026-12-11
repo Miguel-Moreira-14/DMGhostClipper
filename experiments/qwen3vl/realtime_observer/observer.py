@@ -2433,7 +2433,7 @@ def run_observer(
                         finalize_candidate(
                             candidate, executor, config, pending,
                             int(config["analysis"]["max_pending_qwen"]), run_dir,
-                            auto_save,
+                            (auto_save and not benchmark_mode),
                         )
 
                 # A continuous HUD toast remains one candidate when its kill
@@ -2454,7 +2454,7 @@ def run_observer(
                         finalize_candidate(
                             candidate, executor, config, pending,
                             int(config["analysis"]["max_pending_qwen"]), run_dir,
-                            auto_save,
+                            (auto_save and not benchmark_mode),
                         )
 
                 if active_candidate is None:
@@ -2508,7 +2508,7 @@ def run_observer(
                         pending,
                         int(config["analysis"]["max_pending_qwen"]),
                         run_dir,
-                        auto_save,
+                        (auto_save and not benchmark_mode),
                     )
 
             finished: list[tuple[Future[dict[str, Any]], dict[str, Any]]] = [
@@ -2567,9 +2567,9 @@ def run_observer(
                 )
                 if completed_sequence is not None:
                     save_kill_sequence(
-                    obs, completed_sequence, run_dir, config["aitum"],
-                    benchmark_mode=benchmark_mode,
-                )
+                        obs, completed_sequence, run_dir, config["aitum"],
+                        benchmark_mode=benchmark_mode,
+                    )
 
             if recording_mode == "backtrack" and clip_batch_is_ready(
                 scheduled_save,
@@ -2691,7 +2691,7 @@ def run_observer(
                         pending,
                         int(config["analysis"]["max_pending_qwen"]),
                         run_dir,
-                        auto_save,
+                        (auto_save and not benchmark_mode),
                     )
             except Exception as exc:
                 print(f"[AVISO] Último candidato não foi registado: {exc}")
