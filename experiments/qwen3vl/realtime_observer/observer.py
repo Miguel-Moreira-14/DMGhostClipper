@@ -720,6 +720,20 @@ def write_jsonl(path: Path, item: dict[str, Any]) -> None:
         stream.flush()
 
 
+def media_input_position_seconds(status: dict[str, Any] | None, key: str = "mediaCursor") -> float | None:
+    """Convert OBS Media Source millisecond positions to seconds."""
+    if not isinstance(status, dict):
+        return None
+    value = status.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if number < 0 or not math.isfinite(number):
+        return None
+    return round(number / 1000.0, 3)
+
+
+
 def log_ocr_debug_sample(
     run_dir: Path,
     previous_text: str,
@@ -728,18 +742,28 @@ def log_ocr_debug_sample(
     signals: list[str],
     image_size: tuple[int, int],
     word_boxes: list[dict[str, Any]],
+    media_position_seconds: float | None = None,
+    media_state: str | None = None,
+    media_duration_seconds: float | None = None,
 ) -> str:
-    """Log changed, non-empty OCR output to make missed HUD events diagnosable."""
+    """Log changed OCR output together with the actual Media Source timestamp when available."""
     normalized = normalize_hud_text(ocr_text)
     if normalized and normalized != previous_text:
-        write_jsonl(run_dir / "ocr-debug.jsonl", {
+        record = {
             "observed_at": observed_at,
             "image_width": int(image_size[0]),
             "image_height": int(image_size[1]),
             "ocr_text": ocr_text[:1600],
             "signals": list(signals),
             "ocr_word_boxes": word_boxes[:100],
-        })
+        }
+        if media_position_seconds is not None:
+            record["video_time_seconds"] = media_position_seconds
+        if media_state:
+            record["media_state"] = media_state
+        if media_duration_seconds is not None:
+            record["media_duration_seconds"] = media_duration_seconds
+        write_jsonl(run_dir / "ocr-debug.jsonl", record)
     return normalized
 
 
@@ -866,6 +890,8 @@ def log_candidate_result(
         ),
         "observed_at": candidate["observed_at"],
         "elapsed_seconds": round(candidate["elapsed_seconds"], 3),
+        "video_time_seconds": candidate.get("video_time_seconds"),
+        "timing_source": candidate.get("timing_source", "observer_monotonic"),
         "ocr_text": candidate["ocr_text"],
         "ocr_signals": candidate["signals"],
         "ocr_word_boxes": candidate.get("ocr_word_boxes", []),
@@ -1808,6 +1834,9 @@ def run_observer(
     last_debug_ocr_text = ""
     next_tick = time.monotonic()
     stop_reason = "normal"
+    benchmark_media_clock = False
+    benchmark_media_duration_seconds: float | None = None
+    last_media_log_seconds: float | None = None
 
     def close_active_kill_sequence(saved_during_shutdown: bool = False) -> None:
         sequence = kill_sequence_tracker.close_now()
@@ -2251,6 +2280,29 @@ def run_observer(
         model = probe_ollama(config["ollama"]["model"])
         print(f"[OLLAMA] {model['model']} disponível com visão.")
 
+        if benchmark_mode:
+            try:
+                initial_media_status = obs.get_media_input_status(source_name)
+                benchmark_media_clock = True
+                benchmark_media_duration_seconds = media_input_position_seconds(
+                    initial_media_status, "mediaDuration"
+                )
+                initial_position = media_input_position_seconds(initial_media_status)
+                initial_state = str(initial_media_status.get("mediaState") or "desconhecido")
+                print(
+                    f"[BENCHMARK] Relógio OBS Media Source disponível | estado={initial_state} | "
+                    f"posição={initial_position if initial_position is not None else 'n/d'}s | "
+                    f"duração={benchmark_media_duration_seconds if benchmark_media_duration_seconds is not None else 'n/d'}s.",
+                    flush=True,
+                )
+            except Exception as exc:
+                benchmark_media_clock = False
+                print(
+                    f"[BENCHMARK] Não foi possível obter a posição da Media Source; "
+                    f"vou usar o relógio interno do Observer. Detalhe: {exc}",
+                    flush=True,
+                )
+
         try:
             aitum_version = obs.get_aitum_version()
             aitum_width = int(config["aitum"]["canvas_width"])
@@ -2362,6 +2414,9 @@ def run_observer(
             "ollama_model": str(model.get("model") or config["ollama"]["model"]),
             "ollama_version": model.get("version"),
             "ollama_url": config["ollama"]["url"],
+            "benchmark_mode": benchmark_mode,
+            "media_clock_enabled": benchmark_media_clock,
+            "media_duration_seconds": benchmark_media_duration_seconds,
             "capture_interval_seconds": interval,
             "analysis_interval_seconds": config["recording"]["analysis_interval_seconds"],
             "qwen_interval_seconds": config["recording"]["qwen_interval_seconds"],
@@ -2397,6 +2452,40 @@ def run_observer(
             control = read_recording_control(mode_control_file)
             apply_recording_control(control)
 
+            media_status: dict[str, Any] | None = None
+            media_position_seconds: float | None = None
+            media_state: str | None = None
+            media_ended = False
+            if benchmark_mode and benchmark_media_clock:
+                try:
+                    media_status = obs.get_media_input_status(source_name)
+                    media_position_seconds = media_input_position_seconds(media_status)
+                    media_state_value = media_status.get("mediaState")
+                    media_state = str(media_state_value) if media_state_value else None
+                    live_duration = media_input_position_seconds(media_status, "mediaDuration")
+                    if live_duration is not None:
+                        benchmark_media_duration_seconds = live_duration
+                    media_ended = media_state == "OBS_MEDIA_STATE_ENDED"
+                    if media_position_seconds is not None and (
+                        last_media_log_seconds is None
+                        or abs(media_position_seconds - last_media_log_seconds) >= 5.0
+                        or media_ended
+                    ):
+                        write_jsonl(run_dir / "media-clock.jsonl", {
+                            "observed_at": now_utc,
+                            "video_time_seconds": media_position_seconds,
+                            "media_duration_seconds": benchmark_media_duration_seconds,
+                            "media_state": media_state,
+                        })
+                        last_media_log_seconds = media_position_seconds
+                except Exception as exc:
+                    benchmark_media_clock = False
+                    print(
+                        f"[BENCHMARK] Relógio Media Source deixou de estar disponível; "
+                        f"os próximos tempos usam o relógio interno. Detalhe: {exc}",
+                        flush=True,
+                    )
+
             image_data, ocr_text, image_size, ocr_result = capture_ocr(
                 obs, worker, source_name, config["capture"]
             )
@@ -2411,6 +2500,9 @@ def run_observer(
                 signals,
                 image_size,
                 ocr_word_boxes,
+                media_position_seconds=media_position_seconds,
+                media_state=media_state,
+                media_duration_seconds=benchmark_media_duration_seconds,
             )
             now = time.monotonic()
             transition = match_detector.observe(ocr_text)
@@ -2504,7 +2596,17 @@ def run_observer(
                     active_candidate = {
                         "event_id": "EVT-" + uuid.uuid4().hex[:10].upper(),
                         "observed_at": now_utc,
-                        "elapsed_seconds": now - run_started,
+                        "elapsed_seconds": (
+                            media_position_seconds
+                            if benchmark_mode and media_position_seconds is not None
+                            else now - run_started
+                        ),
+                        "video_time_seconds": media_position_seconds,
+                        "timing_source": (
+                            "obs_media_cursor"
+                            if benchmark_mode and media_position_seconds is not None
+                            else "observer_monotonic"
+                        ),
                         "first_seen_monotonic": now,
                         "last_seen_monotonic": now,
                         "signals": list(signals),
@@ -2689,6 +2791,16 @@ def run_observer(
                     })
                 last_status_poll = time.monotonic()
 
+            if benchmark_mode and media_ended:
+                stop_reason = "benchmark_media_ended"
+                print(
+                    f"[BENCHMARK] Media Source terminou em "
+                    f"{media_position_seconds if media_position_seconds is not None else 'tempo desconhecido'}s "
+                    f"(duração {benchmark_media_duration_seconds if benchmark_media_duration_seconds is not None else 'desconhecida'}s).",
+                    flush=True,
+                )
+                break
+
             elapsed = time.monotonic() - loop_started
             sleep_for = max(0.0, interval - elapsed)
             if sleep_for:
@@ -2824,6 +2936,9 @@ def run_observer(
             "stop_reason": stop_reason,
             "auto_save": auto_save and not benchmark_mode,
             "benchmark_mode": benchmark_mode,
+            "media_clock_enabled": benchmark_media_clock,
+            "media_duration_seconds": benchmark_media_duration_seconds,
+            "last_media_time_seconds": last_media_log_seconds,
             "recording_mode": recording_mode,
             "obs_source": source_name,
             "model": config["ollama"]["model"],
