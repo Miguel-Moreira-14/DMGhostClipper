@@ -23,6 +23,7 @@ from PIL import Image
 
 from obs_ws import ObsWebSocket, ObsWebSocketError
 from match_lifecycle import MatchLifecycleDetector
+from kill_sequences import KillSequenceTracker, is_individual_elimination, is_sequence_modifier
 from match_recording import (
     build_match_analyzer_command,
     discover_aitum_recording_directory,
@@ -742,7 +743,13 @@ def log_candidate_result(
 ) -> None:
     image_path = candidate.get("image_path")
     record = {
+        "record_type": (
+            "elimination" if is_individual_elimination(qwen_result)
+            else "kill_modifier" if is_sequence_modifier(qwen_result)
+            else "event"
+        ),
         "event_id": candidate["event_id"],
+        "category": qwen_result.get("category") if isinstance(qwen_result, dict) else "unknown",
         "observed_at": candidate["observed_at"],
         "elapsed_seconds": round(candidate["elapsed_seconds"], 3),
         "ocr_text": candidate["ocr_text"],
@@ -880,10 +887,17 @@ def request_aitum_clip(
     event_ids = list(candidate.get("event_ids") or [candidate["event_id"]])
     event_details = list(candidate.get("event_details") or [])
     record = {
+        "record_type": "clip",
+        "clip_id": candidate.get("clip_id"),
+        "sequence_id": candidate.get("sequence_id"),
+        "category": candidate.get("clip_category", candidate.get("category")),
         "event_id": candidate["event_id"],
         "event_ids": event_ids,
         "event_count": len(event_ids),
         "event_details": event_details,
+        "modifiers": candidate.get("modifiers", []),
+        "sequence_start_seconds": candidate.get("start_seconds"),
+        "sequence_end_seconds": candidate.get("end_seconds"),
         "decision": "save_clip",
         # Aitum's vendor API acknowledges the canvas invocation, not the
         # completion/path of the resulting media file.
@@ -905,6 +919,79 @@ def request_aitum_clip(
         flush=True,
     )
 
+
+
+
+def save_kill_sequence(
+    obs: ObsWebSocket,
+    sequence: dict[str, Any] | None,
+    run_dir: Path,
+    aitum_config: dict[str, Any],
+    saved_during_shutdown: bool = False,
+) -> None:
+    """Persist the sequence entity separately, then request exactly one clip."""
+    if not sequence:
+        return
+
+    sequence_record = {
+        "record_type": "sequence",
+        "sequence_id": sequence.get("sequence_id"),
+        "category": sequence.get("category"),
+        "event_count": sequence.get("event_count", 1),
+        "event_ids": sequence.get("event_ids", []),
+        "event_details": sequence.get("event_details", []),
+        "modifiers": sequence.get("modifiers", []),
+        "start_observed_at": sequence.get("start_observed_at"),
+        "end_observed_at": sequence.get("end_observed_at"),
+        "start_seconds": sequence.get("start_seconds"),
+        "end_seconds": sequence.get("end_seconds"),
+        "gap_seconds": sequence.get("gap_seconds", 5.0),
+        "clip_id": sequence.get("clip_id"),
+        "status": "clip_request_pending",
+    }
+    write_jsonl(run_dir / "sequences.jsonl", sequence_record)
+    try:
+        request_aitum_clip(
+            obs, sequence, run_dir, aitum_config,
+            saved_during_shutdown=saved_during_shutdown,
+        )
+        write_jsonl(run_dir / "sequences.jsonl", {
+            "record_type": "sequence_status",
+            "sequence_id": sequence.get("sequence_id"),
+            "clip_id": sequence.get("clip_id"),
+            "status": "clip_requested",
+            "requested_at": utc_now(),
+        })
+        emit_dashboard("DASHBOARD_CLIP", {
+            "accepted": True,
+            "record_type": "clip",
+            "sequence_id": sequence.get("sequence_id"),
+            "clip_id": sequence.get("clip_id"),
+            "category": sequence.get("clip_category"),
+            "event_count": sequence.get("event_count", 1),
+            "event_ids": sequence.get("event_ids", []),
+            "saved_during_shutdown": saved_during_shutdown,
+        })
+    except Exception as exc:
+        write_jsonl(run_dir / "sequences.jsonl", {
+            "record_type": "sequence_status",
+            "sequence_id": sequence.get("sequence_id"),
+            "clip_id": sequence.get("clip_id"),
+            "status": "clip_request_failed",
+            "error": str(exc),
+            "failed_at": utc_now(),
+        })
+        emit_dashboard("DASHBOARD_CLIP", {
+            "accepted": False,
+            "record_type": "clip",
+            "sequence_id": sequence.get("sequence_id"),
+            "clip_id": sequence.get("clip_id"),
+            "category": sequence.get("clip_category"),
+            "event_count": sequence.get("event_count", 1),
+            "error": str(exc),
+            "saved_during_shutdown": saved_during_shutdown,
+        })
+        print(f"[ERRO AITUM] Falhou o clip {sequence.get('clip_id')}: {exc}", flush=True)
 
 def persist_candidate_images(candidate: dict[str, Any], run_dir: Path) -> None:
     """Persist every screenshot passed to Qwen so decisions remain auditable."""
@@ -1542,6 +1629,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
     active_match_recording: dict[str, Any] | None = None
     pending: list[tuple[Future[dict[str, Any]], dict[str, Any]]] = []
     scheduled_save: dict[str, Any] | None = None
+    kill_sequence_tracker = KillSequenceTracker(gap_seconds=5.0)
     mode_generation = 0
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="qwen-review")
     frame_history: deque[bytes] = deque(maxlen=3)
@@ -1549,6 +1637,72 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
     last_debug_ocr_text = ""
     next_tick = time.monotonic()
     stop_reason = "normal"
+
+    def route_approved_backtrack_result(
+        candidate: dict[str, Any],
+        result: dict[str, Any],
+    ) -> None:
+        """Route confirmed individual kills into sequences; other highlights stay separate."""
+        nonlocal scheduled_save
+        if is_individual_elimination(result):
+            completed_sequence = kill_sequence_tracker.add_kill(candidate, result)
+            if completed_sequence is not None:
+                save_kill_sequence(obs, completed_sequence, run_dir, config["aitum"])
+            emit_dashboard("DASHBOARD_BATCH", {
+                "event_count": kill_sequence_tracker.active_event_count,
+                "event_ids": [
+                    item["event_id"]
+                    for item in (kill_sequence_tracker._active or {}).get("events", [])
+                ],
+                "sequence_pending": kill_sequence_tracker.active_event_count >= 2,
+                "remaining_seconds": max(
+                    0.0,
+                    (kill_sequence_tracker.due_at or time.monotonic()) - time.monotonic(),
+                ),
+                "quiet_seconds": 5.0,
+            })
+            print(
+                f"[ELIMINAÇÃO] {candidate['event_id']} | "
+                f"{kill_sequence_tracker.active_event_count} no grupo ativo.",
+                flush=True,
+            )
+            return
+
+        if is_sequence_modifier(result):
+            attached = kill_sequence_tracker.add_modifier(candidate, result)
+            print(
+                f"[MODIFICADOR] {result.get('category')} | "
+                f"{'associado à sequência' if attached else 'guardado como evidência'}; "
+                "não conta como eliminação.",
+                flush=True,
+            )
+            return
+
+        quiet_seconds = float(config["analysis"]["clip_quiet_seconds"])
+        scheduled_save, merged = queue_clip_batch(
+            scheduled_save, candidate, result, quiet_seconds
+        )
+        event_count = scheduled_save["candidate"]["event_count"]
+        emit_dashboard("DASHBOARD_BATCH", {
+            "event_count": event_count,
+            "event_ids": scheduled_save["candidate"].get("event_ids", []),
+            "remaining_seconds": max(
+                0.0, scheduled_save["due_at"] - time.monotonic()
+            ),
+            "quiet_seconds": quiet_seconds,
+        })
+        if merged:
+            print(
+                f"[CLIP AGRUPADO] {event_count} eventos não-kill; "
+                f"janela reiniciada para {quiet_seconds:.0f}s sem novos eventos.",
+                flush=True,
+            )
+        else:
+            print(
+                f"[CLIP PENDENTE] Evento não-kill; "
+                f"a aguardar {quiet_seconds:.0f}s sem novos eventos.",
+                flush=True,
+            )
 
     def begin_detected_match(signal: str, origin: str = "ocr") -> None:
         nonlocal active_match_recording
@@ -2183,30 +2337,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                         and candidate.get("mode_generation") == mode_generation
                         and qwen_result.get("decision") == "save_clip"
                     ):
-                        quiet_seconds = float(config["analysis"]["clip_quiet_seconds"])
-                        scheduled_save, merged = queue_clip_batch(
-                            scheduled_save, candidate, qwen_result, quiet_seconds
-                        )
-                        event_count = scheduled_save["candidate"]["event_count"]
-                        emit_dashboard("DASHBOARD_BATCH", {
-                            "event_count": event_count,
-                            "event_ids": scheduled_save["candidate"].get("event_ids", []),
-                            "remaining_seconds": max(
-                                0.0, scheduled_save["due_at"] - time.monotonic()
-                            ),
-                            "quiet_seconds": quiet_seconds,
-                        })
-                        if merged:
-                            print(
-                                f"[CLIP AGRUPADO] {event_count} eventos; "
-                                f"janela reiniciada para {quiet_seconds:.0f}s sem novos eventos.",
-                                flush=True,
-                            )
-                        else:
-                            print(
-                                f"[CLIP PENDENTE] A aguardar {quiet_seconds:.0f}s sem novos eventos.",
-                                flush=True,
-                            )
+                        route_approved_backtrack_result(candidate, qwen_result)
                 except Exception as exc:
                     error = str(exc)
                     emit_dashboard("DASHBOARD_EVENT", {
@@ -2228,6 +2359,18 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 )
 
             current_now = time.monotonic()
+            if (
+                auto_save
+                and recording_mode == "backtrack"
+                and candidate.get("recording_mode") == "backtrack"
+            ):
+                completed_sequence = kill_sequence_tracker.flush(
+                    current_now,
+                    blocked=active_candidate is not None or len(pending) > 0,
+                )
+                if completed_sequence is not None:
+                    save_kill_sequence(obs, completed_sequence, run_dir, config["aitum"])
+
             if recording_mode == "backtrack" and clip_batch_is_ready(
                 scheduled_save,
                 current_now,
@@ -2359,18 +2502,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 )
                 log_candidate_result(run_dir, candidate, result, None, backtrack_save_enabled)
                 if backtrack_save_enabled and result.get("decision") == "save_clip":
-                    scheduled_save, merged = queue_clip_batch(
-                        scheduled_save,
-                        candidate,
-                        result,
-                        float(config["analysis"]["clip_quiet_seconds"]),
-                    )
-                    if merged:
-                        print(
-                            f"[CLIP AGRUPADO] {scheduled_save['candidate']['event_count']} eventos "
-                            "agrupados durante o encerramento.",
-                            flush=True,
-                        )
+                    route_approved_backtrack_result(candidate, result)
             except Exception as exc:
                 log_candidate_result(
                     run_dir, candidate, None, str(exc),
@@ -2379,6 +2511,14 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                         and candidate.get("recording_mode") == "backtrack"
                         and candidate.get("mode_generation") == mode_generation
                     ),
+                )
+
+        if auto_save and recording_mode == "backtrack":
+            pending_sequence = kill_sequence_tracker.close_now()
+            if pending_sequence is not None:
+                save_kill_sequence(
+                    obs, pending_sequence, run_dir, config["aitum"],
+                    saved_during_shutdown=True,
                 )
 
         # On Ctrl+C, flush the single accumulated batch once instead of
