@@ -233,7 +233,7 @@ A primeira versão guarda um rasto de evidências e decisões, mas **não altera
 - A ligação Ollama é sempre 127.0.0.1:11434 e desativa leitura de proxy (trust_env=False).
 - A palavra-passe OBS é pedida em cada sessão e nunca é gravada no config nem nos logs.
 - O arranque normal ativa a gravação automática no Aitum; usa -ObserveOnly apenas para OCR e registo de texto, sem análise Qwen nem clips.
-- Usa --benchmark para executar OCR, Qwen e o agrupamento de sequências V6 sem iniciar/parar o Backtrack, sem alterar definições do Aitum e sem pedir clips. Os resultados ficam em events.jsonl, sequences.jsonl e clips.jsonl, com os pedidos assinalados como suprimidos.
+- Usa --benchmark para executar OCR, Qwen e o agrupamento de sequências V6 sem iniciar/parar o Backtrack, sem alterar definições do Aitum e sem pedir clips. Os resultados ficam em events.jsonl e sequences.jsonl; clips.jsonl também é usado quando surge uma eliminação isolada. Os pedidos de gravação são assinalados como suprimidos.
 - O benchmark é indicado para reproduzir um VOD através de uma Media Source do OBS e avaliar a deteção sem criar ficheiros de replay.
 - Não importa módulos da aplicação de produção nem acede à base de dados original.
 
