@@ -339,14 +339,14 @@ def kill_signature_identity(signature: str) -> tuple[str | None, set[str]]:
     """Extract only strong identity fields; generic OCR wording is not an event identity."""
     text = str(signature or "")
     ordinal_match = re.search(
-        r"(?:^|\\|)ORDINAL:(\\d{1,3})(?:ST|ND|RD|TH)KILL(?=$|\\|)",
+        r"(?:^|\|)ORDINAL:(\d{1,3})(?:ST|ND|RD|TH)KILL(?=$|\|)",
         text,
         re.IGNORECASE,
     )
     victims = {
-        re.sub(r"\\s+", " ", match).strip().casefold()
+        re.sub(r"\s+", " ", match).strip().casefold()
         for match in re.findall(
-            r"(?:^|\\|)NOTICE:(?:ENEMY_KILLED|ELIMINATION):([^|]+)",
+            r"(?:^|\|)NOTICE:(?:ENEMY_KILLED|ELIMINATION):([^|]+)",
             text,
             re.IGNORECASE,
         )
@@ -1243,7 +1243,7 @@ def has_confirmed_elimination_card(candidate: dict[str, Any]) -> bool:
         return False
     for word in boxes:
         if not isinstance(word, dict) or not re.search(
-            r"\\bELIMINATED\\b", str(word.get("text", "")), re.IGNORECASE
+            r"\bELIMINATED\b", str(word.get("text", "")), re.IGNORECASE
         ):
             continue
         try:
