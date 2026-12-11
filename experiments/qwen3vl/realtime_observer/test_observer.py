@@ -25,6 +25,8 @@ from observer import (
     read_recording_control,
     log_ocr_debug_sample,
     log_full_mode_live_event,
+    individual_kill_signature,
+    should_split_active_kill_candidate,
     set_aitum_backtrack_state,
 )
 
@@ -277,6 +279,40 @@ class RealtimeObserverTests(unittest.TestCase):
         self.assertFalse(clip_batch_is_ready(batch, 110.0, False, 1))
         self.assertFalse(clip_batch_is_ready(batch, 109.9, False, 0))
         self.assertTrue(clip_batch_is_ready(batch, 110.0, False, 0))
+
+    def test_distinct_ordinal_kill_notices_split_even_before_generic_quiet_gap(self):
+        active = {
+            "signals": ["ordinal_kill"],
+            "individual_kill_signature": "ORDINAL:1STKILL",
+        }
+        self.assertTrue(
+            should_split_active_kill_candidate(active, "2ND KILL", ["ordinal_kill"])
+        )
+
+    def test_same_kill_notice_with_changing_xp_does_not_split(self):
+        first = individual_kill_signature("ENEMY KILLED: PlayerA +100 XP")
+        repeated = individual_kill_signature("ENEMY KILLED: PlayerA +150 XP")
+        self.assertEqual(first, repeated)
+        active = {
+            "signals": ["enemy_killed"],
+            "individual_kill_signature": first,
+        }
+        self.assertFalse(
+            should_split_active_kill_candidate(
+                active, "ENEMY KILLED: PlayerA +150 XP", ["enemy_killed"]
+            )
+        )
+
+    def test_banner_alone_does_not_create_a_second_individual_kill(self):
+        active = {
+            "signals": ["enemy_killed"],
+            "individual_kill_signature": "NOTICE:ENEMY_KILLED:PLAYERA",
+        }
+        self.assertFalse(
+            should_split_active_kill_candidate(
+                active, "DOUBLE KILL", ["double_kill"]
+            )
+        )
 
     def test_auto_save_is_default_and_observe_only_is_explicit_opt_out(self):
         self.assertTrue(auto_save_enabled(observe_only=False))
