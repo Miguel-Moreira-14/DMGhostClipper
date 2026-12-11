@@ -239,6 +239,33 @@ class AutoHighlightsTests(unittest.TestCase):
         self.assertEqual(matches[files[1].name]["event_ids"], ["EVT-2"])
         self.assertGreaterEqual(matches[files[0].name]["confidence"], 0.7)
 
+    def test_v6_kill_sequence_backtrack_uses_five_second_closure_offset(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            events = root / "events.jsonl"
+            record = {
+                "record_type": "clip",
+                "category": "double_kill",
+                "clip_save_requested": True,
+                "sequence_id": "SEQ-DOUBLE-01",
+                "event_ids": ["KILL-313", "KILL-315"],
+                "event_details": [
+                    {"observed_at": "2026-12-08T15:41:02"},
+                    {"observed_at": "2026-12-08T15:41:04"},
+                ],
+            }
+            events.write_text(json.dumps(record), encoding="utf-8")
+            backtrack = root / "Backtrack 2026-12-08 15-41-12.mp4"
+            matches = match_backtracks_to_events([backtrack], events)
+
+        self.assertIn(backtrack.name, matches)
+        self.assertEqual(matches[backtrack.name]["event_ids"], ["KILL-313", "KILL-315"])
+        self.assertEqual(matches[backtrack.name]["category"], "double_kill")
+        self.assertEqual(matches[backtrack.name]["delay_seconds"], 8.0)
+        self.assertEqual(matches[backtrack.name]["expected_delay_seconds"], 8.0)
+
     def test_anchor_sampling_selects_four_frames_around_event(self):
         frames = [Frame(f"F{i:04d}", float(i), Path(f"f{i}.jpg")) for i in range(11)]
         selected = select_anchor_frames(frames, 5.0, count=4)
