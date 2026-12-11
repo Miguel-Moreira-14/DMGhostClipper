@@ -69,21 +69,50 @@ def test_explicit_hud_notifications(text,cat):
     if cat in ('double_kill','triple_kill'): assert not result[0].complete and not result[0].child_ids
 
 
-def test_double_triple_lineage_and_interruptions():
-    events=kills([10,12,14]);groups=group_kills(events,activity_times=[11,13])
-    assert len(groups)==1 and groups[0].category=='triple_kill'
-    assert len(groups[0].child_ids)==3 and len(groups[0].lineage)==2
-    double=group_kills(events[:2],activity_times=[11])[0]
-    assert double.id==groups[0].id
-    assert not group_kills(events[:2],boundaries=[(11,11.5)],activity_times=[11])
-    assert not group_kills(events[:2],activity_times=[])
+def test_double_triple_and_quad_sequences_use_five_second_consecutive_gaps():
+    events=kills([313,315,319,324])
+    groups=group_kills(events)
+    assert len(groups)==1
+    assert groups[0].category=='quad_kill'
+    assert groups[0].child_ids==[event.id for event in events]
+    assert [item['category'] for item in groups[0].lineage]==[
+        'double_kill','triple_kill','quad_kill'
+    ]
+    assert groups[0].notification_time==groups[-1].notification_time
+    double=group_kills(events[:2])[0]
+    assert double.category=='double_kill' and len(double.child_ids)==2
+    triple=group_kills(events[:3])[0]
+    assert triple.category=='triple_kill' and len(triple.child_ids)==3
+    assert not group_kills(events[:2],boundaries=[(314,314.5)])
     assert not d.detect_squad_wipes(events)
 
 
-def test_group_total_duration_and_duplicate_ids():
-    events=kills([10,14,18])
-    result=group_kills(events+[events[0]],max_duration=5,activity_times=[12,16])
-    assert len(result)==1 and len(result[0].child_ids)==2
+def test_five_second_gap_is_inclusive_and_total_sequence_duration_is_unbounded():
+    # 313 -> 318 and 318 -> 323 are both exactly five seconds.
+    events=kills([313,318,323,328,333])
+    grouped=group_kills(events,max_duration=5)
+    assert len(grouped)==1
+    assert grouped[0].category=='multi_kill'
+    assert len(grouped[0].child_ids)==5
+    assert len(grouped[0].lineage)==4
+
+    split=group_kills(kills([313,318.01]))
+    assert split==[]
+
+
+def test_grouping_deduplicates_event_ids_and_does_not_require_activity_or_distinct_victims():
+    events=kills([10,12,14])
+    grouped=group_kills(events+[events[0]],activity_times=[])
+    assert len(grouped)==1 and len(grouped[0].child_ids)==3
+
+
+def test_sequence_clip_bounds_cover_first_and_last_eliminations():
+    from backend.app.analysis.combat_events import candidate
+    events=kills([313,315,320])
+    grouped=group_kills(events)[0]
+    clip=candidate(grouped,1000)
+    assert clip['start']==events[0].uncertainty_interval[0]-4
+    assert clip['end']==events[-1].uncertainty_interval[1]+6
 
 
 @pytest.mark.parametrize('budget',[1,2,3,16])
