@@ -282,6 +282,61 @@ def normalize_hud_text(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "")).strip().upper()
 
 
+
+
+INDIVIDUAL_KILL_SIGNALS = {
+    "enemy_killed", "elimination", "ordinal_kill", "one_shot_one_kill"
+}
+
+
+def individual_kill_signature(text: str) -> str:
+    """Extract stable OCR identity for a kill toast, excluding volatile XP values."""
+    signatures: set[str] = set()
+    for line in str(text or "").splitlines():
+        normalized = normalize_hud_text(line)
+        if not normalized:
+            continue
+        ordinal = re.search(
+            r"\b\d{1,3}\s*(?:ST|ND|RD|TH)\s*[:.,;|]?\s*KILL\b",
+            normalized,
+        )
+        if ordinal:
+            signatures.add("ORDINAL:" + re.sub(r"\s+", "", ordinal.group(0)))
+        for match in re.finditer(
+            r"\b(ENEMY\s+KILLED|ELIMINATION)\b(?:\s*[:\-–]\s*([A-Z0-9_#.-][A-Z0-9_# .'-]{0,60}))?",
+            normalized,
+        ):
+            victim = (match.group(2) or "").strip(" -:|")
+            victim = re.sub(
+                r"\b(?:\+?\d[\d,]*\s*XP|HEADSHOT|LONGSHOT|POINT BLANK|ELIMINATION)\b.*$",
+                "",
+                victim,
+                flags=re.IGNORECASE,
+            ).strip(" -:|")
+            signatures.add(
+                "NOTICE:" + match.group(1).replace(" ", "_")
+                + (":" + victim if victim else "")
+            )
+        if "ONE SHOT" in normalized and "ONE KILL" in normalized:
+            signatures.add("NOTICE:ONE_SHOT_ONE_KILL")
+    return "|".join(sorted(signatures))
+
+
+def should_split_active_kill_candidate(
+    active_candidate: dict[str, Any],
+    current_text: str,
+    current_signals: list[str],
+) -> bool:
+    """Split two distinct individual kill toasts before the generic OCR quiet gap."""
+    previous_signals = set(active_candidate.get("signals", []))
+    if not previous_signals.intersection(INDIVIDUAL_KILL_SIGNALS):
+        return False
+    if not set(current_signals).intersection(INDIVIDUAL_KILL_SIGNALS):
+        return False
+    previous_signature = str(active_candidate.get("individual_kill_signature") or "")
+    current_signature = individual_kill_signature(current_text)
+    return bool(previous_signature and current_signature and previous_signature != current_signature)
+
 def parse_qwen_response(raw: dict[str, Any]) -> dict[str, Any]:
     message = raw.get("message")
     content = message.get("content") if isinstance(message, dict) else None
@@ -2287,8 +2342,31 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
 
             group_gap = float(config["analysis"]["candidate_group_gap_seconds"])
             if signals:
-                # A continuous HUD toast remains one candidate even when OCR
-                # returns the same text on several consecutive screenshots.
+                # A changed victim/ordinal is a new kill event even when the
+                # previous toast has not yet reached the generic 2.5s quiet gap.
+                if (
+                    active_candidate is not None
+                    and should_split_active_kill_candidate(
+                        active_candidate, ocr_text, signals
+                    )
+                ):
+                    candidate = active_candidate
+                    active_candidate = None
+                    candidate["notification_duration_seconds"] = max(
+                        0.0, candidate["last_seen_monotonic"] - candidate["first_seen_monotonic"]
+                    )
+                    if recording_mode == "full":
+                        log_full_mode_live_event(candidate, run_dir)
+                    elif recording_mode == "backtrack":
+                        persist_candidate_images(candidate, run_dir)
+                        finalize_candidate(
+                            candidate, executor, config, pending,
+                            int(config["analysis"]["max_pending_qwen"]), run_dir,
+                            auto_save,
+                        )
+
+                # A continuous HUD toast remains one candidate when its kill
+                # identity remains stable across consecutive screenshots.
                 if (
                     active_candidate is not None
                     and now - active_candidate["last_seen_monotonic"] > group_gap
@@ -2316,6 +2394,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                         "first_seen_monotonic": now,
                         "last_seen_monotonic": now,
                         "signals": list(signals),
+                        "individual_kill_signature": individual_kill_signature(ocr_text),
                         "ocr_text": ocr_text,
                         "ocr_word_boxes": ocr_word_boxes,
                         "images": list(frame_history),
@@ -2327,6 +2406,9 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     active_candidate["signals"] = sorted(
                         set(active_candidate["signals"]).union(signals)
                     )
+                    current_kill_signature = individual_kill_signature(ocr_text)
+                    if current_kill_signature and not active_candidate.get("individual_kill_signature"):
+                        active_candidate["individual_kill_signature"] = current_kill_signature
                     normalized = normalize_hud_text(ocr_text)
                     previous = normalize_hud_text(active_candidate["ocr_text"])
                     if normalized and normalized not in previous:
