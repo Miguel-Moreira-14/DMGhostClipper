@@ -376,6 +376,9 @@ def set_candidate_kill_timestamp(
 
     candidate["individual_kill_signature"] = signature
     candidate["first_seen_monotonic"] = float(now)
+    candidate["last_seen_monotonic"] = max(
+        float(candidate.get("last_seen_monotonic", now)), float(now)
+    )
     candidate["observed_at"] = observed_at
     candidate["elapsed_seconds"] = (
         float(media_position_seconds)
