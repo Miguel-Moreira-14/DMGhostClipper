@@ -30,6 +30,7 @@ from observer import (
     set_aitum_backtrack_state,
     save_kill_sequence,
     should_retry_with_more_output_tokens,
+    ollama_timeout_seconds,
 )
 
 
@@ -337,6 +338,22 @@ class RealtimeObserverTests(unittest.TestCase):
                 {"done_reason": "length"}, 256, 256
             )
         )
+
+
+    def test_ollama_timeout_is_bounded_for_safe_shutdown(self):
+        self.assertEqual(
+            ollama_timeout_seconds({"ollama": {"timeout_seconds": 35}}),
+            35.0,
+        )
+        self.assertEqual(
+            ollama_timeout_seconds({"ollama": {"timeout_seconds": 900}}),
+            120.0,
+        )
+        self.assertEqual(
+            ollama_timeout_seconds({"ollama": {"timeout_seconds": 2}}),
+            5.0,
+        )
+        self.assertEqual(ollama_timeout_seconds({}), 35.0)
 
     def test_aitum_obs33_compatible_version_check(self):
         self.assertTrue(version_at_least("1.6.8", (1, 6, 7)))
