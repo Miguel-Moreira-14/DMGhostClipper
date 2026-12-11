@@ -30,6 +30,13 @@ def is_individual_elimination(result: dict[str, Any] | None) -> bool:
     return str(result.get("category", "")).casefold() in {"elimination", "kill"}
 
 
+def has_individual_kill_signal(candidate: dict[str, Any]) -> bool:
+    signals = set(candidate.get("signals", []))
+    return bool(signals.intersection({
+        "enemy_killed", "elimination", "ordinal_kill", "one_shot_one_kill"
+    }))
+
+
 def is_sequence_modifier(result: dict[str, Any] | None) -> bool:
     if not isinstance(result, dict):
         return False
@@ -75,6 +82,12 @@ class KillSequenceTracker:
     @property
     def due_at(self) -> float | None:
         return self._active.get("due_at") if self._active else None
+
+    @property
+    def active_event_ids(self) -> list[str]:
+        if not self._active:
+            return []
+        return [item["event_id"] for item in self._active["events"]]
 
     def reset(self) -> None:
         """Drop pending state when source/mode changes; never join unrelated contexts."""
