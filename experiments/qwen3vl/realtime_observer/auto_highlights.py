@@ -629,10 +629,19 @@ def load_event_groups(events_jsonl: Path) -> list[dict[str, Any]]:
             if key in seen:
                 continue
             seen.add(key)
+            category = str(record.get("category") or "")
+            is_kill_clip = category in {
+                "elimination", "double_kill", "triple_kill",
+                "quad_kill", "multi_kill",
+            }
             groups.append({
                 "event_ids": list(event_ids),
                 "observed_at": observed_at.isoformat(),
                 "event_time": observed_at,
+                "category": category,
+                # V6 kill sequences close after >5s of quiet; older generic
+                # batches still use the previously measured ~14s file offset.
+                "expected_delay_seconds": 8.0 if is_kill_clip else 14.0,
             })
     return groups
 
@@ -646,32 +655,35 @@ def match_backtracks_to_events(
     if events_jsonl is None or not events_jsonl.is_file():
         return {}
     groups = load_event_groups(events_jsonl)
-    candidates: list[tuple[float, float, str, int]] = []
+    candidates: list[tuple[float, float, str, int, float]] = []
     for path in files:
         file_time = parse_backtrack_time(path)
         if file_time is None:
             continue
         for index, group in enumerate(groups):
             delay = (file_time - group["event_time"]).total_seconds()
+            target_delay = float(group.get("expected_delay_seconds", expected_delay))
             if minimum_delay <= delay <= maximum_delay:
-                candidates.append((abs(delay - expected_delay), delay, path.name, index))
+                candidates.append((
+                    abs(delay - target_delay), delay, path.name, index, target_delay
+                ))
     candidates.sort()
     matched_files: set[str] = set()
     matched_groups: set[int] = set()
     result: dict[str, dict[str, Any]] = {}
-    for deviation, delay, filename, index in candidates:
+    for deviation, delay, filename, index, target_delay in candidates:
         if filename in matched_files or index in matched_groups:
             continue
         group = groups[index]
-        confidence = max(0.0, min(1.0, 1.0 - deviation / max(expected_delay, 1.0)))
-        # Do not anchor when the timestamp relationship is too far from the
-        # 11–17s offset observed in the supplied session; leave it for fallback scan.
+        confidence = max(0.0, min(1.0, 1.0 - deviation / max(target_delay, 1.0)))
         if confidence < 0.55:
             continue
         result[filename] = {
             "event_ids": group["event_ids"],
             "observed_at": group["observed_at"],
             "delay_seconds": round(delay, 3),
+            "expected_delay_seconds": round(target_delay, 3),
+            "category": group.get("category", ""),
             "confidence": round(confidence, 3),
         }
         matched_files.add(filename)
