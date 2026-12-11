@@ -99,6 +99,7 @@ Regras obrigatórias:
 - Inspeciona as imagens; o texto OCR é uma pista e pode estar errado.
 - Não inventes texto, mortes, vítimas, nomes, contadores ou acontecimentos.
 - ENEMY DOWN / ENEMY DOWNED significa apenas derrube, nunca eliminação confirmada; não aproves um clip apenas por um derrube.
+- Um cartão de kill do HUD na zona inferior central com "ELIMINATED: nome", acompanhado por sinais de combate como HEADSHOT, confirma a eliminação mesmo que a notificação superior diga ENEMY DOWNED. A palavra ELIMINATED só conta quando está no cartão de kill, não em menus ou placares.
 - ENEMY KILLED, ELIMINATION e avisos ordinais de KILL são sinais de eliminações individuais. DOUBLE KILL, TRIPLE KILL, QUAD KILL e MULTI/PENTA KILL são modificadores/medalhas, nunca eliminações adicionais.
 - Texto de SCOREBOARD, MATCH STATUS, GULAG TIMER, CIRCLE TIMER, LEGEND, SQUAD PING, mapa, placar ou menu não é uma notificação de kill, mesmo que contenha ELIMINATED ou nomes de jogadores.
 - MOST WANTED COMPLETE, BOUNTY COMPLETE, CONTRACT COMPLETE, DAILY CHALLENGE e qualquer missão/desafio concluído nunca significam vitória da partida.
@@ -334,12 +335,32 @@ def individual_kill_signature(text: str) -> str:
     return "|".join(sorted(signatures))
 
 
+def kill_signature_identity(signature: str) -> tuple[str | None, set[str]]:
+    """Extract only strong identity fields; generic OCR wording is not an event identity."""
+    text = str(signature or "")
+    ordinal_match = re.search(
+        r"(?:^|\\|)ORDINAL:(\\d{1,3})(?:ST|ND|RD|TH)KILL(?=$|\\|)",
+        text,
+        re.IGNORECASE,
+    )
+    victims = {
+        re.sub(r"\\s+", " ", match).strip().casefold()
+        for match in re.findall(
+            r"(?:^|\\|)NOTICE:(?:ENEMY_KILLED|ELIMINATION):([^|]+)",
+            text,
+            re.IGNORECASE,
+        )
+        if match.strip()
+    }
+    return (ordinal_match.group(1) if ordinal_match else None, victims)
+
+
 def should_split_active_kill_candidate(
     active_candidate: dict[str, Any],
     current_text: str,
     current_signals: list[str],
 ) -> bool:
-    """Split two distinct individual kill toasts before the generic OCR quiet gap."""
+    """Split only when OCR gives two conflicting ordinal or victim identities."""
     previous_signals = set(active_candidate.get("signals", []))
     if not previous_signals.intersection(INDIVIDUAL_KILL_SIGNALS):
         return False
@@ -347,7 +368,16 @@ def should_split_active_kill_candidate(
         return False
     previous_signature = str(active_candidate.get("individual_kill_signature") or "")
     current_signature = individual_kill_signature(current_text)
-    return bool(previous_signature and current_signature and previous_signature != current_signature)
+    if not previous_signature or not current_signature:
+        return False
+
+    previous_ordinal, previous_victims = kill_signature_identity(previous_signature)
+    current_ordinal, current_victims = kill_signature_identity(current_signature)
+    if previous_ordinal and current_ordinal and previous_ordinal != current_ordinal:
+        return True
+    if previous_victims and current_victims and previous_victims.isdisjoint(current_victims):
+        return True
+    return False
 
 def should_retry_with_more_output_tokens(
     raw: dict[str, Any],
@@ -1198,11 +1228,50 @@ def persist_candidate_images(candidate: dict[str, Any], run_dir: Path) -> None:
     candidate["image_path"] = paths[-1]
 
 
+def has_confirmed_elimination_card(candidate: dict[str, Any]) -> bool:
+    """Require an ELIMINATED word box in the lower-centre kill card, never just a down."""
+    if not isinstance(candidate, dict):
+        return False
+    text = str(candidate.get("ocr_text", ""))
+    if is_menu_or_map_screen(text):
+        return False
+    signals = set(candidate.get("signals", []))
+    if not signals.intersection({"headshot", "enemy_downed"}):
+        return False
+    boxes = candidate.get("ocr_word_boxes", [])
+    if not isinstance(boxes, list):
+        return False
+    for word in boxes:
+        if not isinstance(word, dict) or not re.search(
+            r"\\bELIMINATED\\b", str(word.get("text", "")), re.IGNORECASE
+        ):
+            continue
+        try:
+            x = float(word.get("x_norm"))
+            y = float(word.get("y_norm"))
+        except (TypeError, ValueError):
+            continue
+        if 0.25 <= x <= 0.75 and y >= 0.68:
+            return True
+    return False
+
+
 def hud_trigger_result(candidate: dict[str, Any]) -> dict[str, Any] | None:
     """Approve only strong, explicit HUD notifications; ambiguous text goes to Qwen."""
     text = str(candidate.get("ocr_text", ""))
     if is_menu_or_map_screen(text):
         return None
+    if has_confirmed_elimination_card(candidate):
+        return {
+            "decision": "save_clip",
+            "category": "elimination",
+            "event_summary": "Cartão inferior do HUD confirma uma eliminação.",
+            "visible_evidence": ["ELIMINATED no cartão de kill inferior central"],
+            "uncertainty": (
+                "Confirmação textual localizada na zona inferior central do HUD; "
+                "ENEMY DOWNED isolado continua a não contar como eliminação."
+            ),
+        }
     signals = set(candidate.get("signals", []))
     priorities = [
         ("victory", "victory", r"\bVICTORY\b|\bWARZONE\s+WIN\b"),
@@ -1257,7 +1326,11 @@ def finalize_candidate(
         "double_kill", "triple_kill", "quad_kill", "multi_kill",
         "squad_wipe", "victory"
     }
-    if "enemy_downed" in signals and not signals.intersection(confirmed_signals):
+    if (
+        "enemy_downed" in signals
+        and not signals.intersection(confirmed_signals)
+        and not has_confirmed_elimination_card(candidate)
+    ):
         candidate["decision_source"] = "rule_unconfirmed"
         downed_result = {
             "decision": "ignore",
