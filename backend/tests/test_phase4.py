@@ -4,7 +4,7 @@ from threading import Event
 import pytest
 from backend.app.analysis.combat_events import observation, candidate
 from backend.app.analysis import detection_v4 as d, vision_v4, evidence_fusion
-from backend.app.analysis.multikill_detector import group_kills
+from backend.app.analysis.multikill_detector import group_kills, clip_events_for_sequences
 
 
 def observations(items,region='elimination'):
@@ -78,13 +78,55 @@ def test_double_triple_and_quad_sequences_use_five_second_consecutive_gaps():
     assert [item['category'] for item in groups[0].lineage]==[
         'double_kill','triple_kill','quad_kill'
     ]
-    assert groups[0].notification_time==groups[-1].notification_time
+    assert groups[0].notification_time==324
     double=group_kills(events[:2])[0]
     assert double.category=='double_kill' and len(double.child_ids)==2
     triple=group_kills(events[:3])[0]
     assert triple.category=='triple_kill' and len(triple.child_ids)==3
     assert not group_kills(events[:2],boundaries=[(314,314.5)])
     assert not d.detect_squad_wipes(events)
+
+
+def test_clip_candidates_exclude_child_kills_and_hud_multikill_banners():
+    individual=kills([313,315,400])
+    groups=group_kills(individual[:2])
+    banner=d.track_notifications(observations([(314,'DOUBLE KILL'),(314.5,'DOUBLE KILL')],'center'),500)[0][0]
+    clips=clip_events_for_sequences(individual+[banner],groups)
+    assert len(clips)==2
+    assert clips[0].category=='kill' and clips[0].id==individual[2].id
+    assert clips[1].category=='double_kill'
+    assert clips[1].child_ids==[individual[0].id,individual[1].id]
+    assert banner.id not in {event.id for event in clips}
+
+
+def test_grouped_kills_remain_in_event_ledger_and_one_sequence_is_one_clip(tmp_path):
+    from backend.app.storage import Storage
+    from backend.app.analysis.repository import AnalysisRepository
+
+    store=Storage(tmp_path);repo=AnalysisRepository(store);repo.ensure_v4()
+    analysis_id=repo.create('job',{'engine_version':4})
+    individual=kills([313,315])
+    groups=group_kills(individual)
+    clips=clip_events_for_sequences(individual,groups)
+    assert len(individual)==2 and len(groups)==1 and len(clips)==1
+
+    ledger=individual+groups
+    repo.save_combat_events(analysis_id,ledger)
+    clip=candidate(clips[0],500)
+    candidate_id=repo.add(analysis_id,clip)
+    restored=repo.get(analysis_id)
+    assert len(restored['events'])==3
+    assert sum(event['category']=='kill' for event in restored['events'])==2
+    assert len(restored['candidates'])==1
+    assert restored['candidates'][0]['combat_event']['category']=='double_kill'
+    assert restored['candidates'][0]['combat_event']['child_ids']==[event.id for event in individual]
+    with store.connect() as db:
+        relations=db.execute(
+            "SELECT child_id FROM combat_relations_v4 WHERE analysis_id=? AND parent_id=?",
+            (analysis_id,groups[0].id),
+        ).fetchall()
+        assert {row['child_id'] for row in relations}=={event.id for event in individual}
+        assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
 
 
 def test_five_second_gap_is_inclusive_and_total_sequence_duration_is_unbounded():
