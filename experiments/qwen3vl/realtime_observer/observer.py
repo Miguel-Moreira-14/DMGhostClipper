@@ -1004,30 +1004,33 @@ def save_kill_sequence(
     if not sequence:
         return
 
-    sequence_record = {
-        "record_type": "sequence",
-        "sequence_id": sequence.get("sequence_id"),
-        "category": sequence.get("category"),
-        "event_count": sequence.get("event_count", 1),
-        "event_ids": sequence.get("event_ids", []),
-        "event_details": sequence.get("event_details", []),
-        "modifiers": sequence.get("modifiers", []),
-        "start_observed_at": sequence.get("start_observed_at"),
-        "end_observed_at": sequence.get("end_observed_at"),
-        "start_seconds": sequence.get("start_seconds"),
-        "end_seconds": sequence.get("end_seconds"),
-        "gap_seconds": sequence.get("gap_seconds", 5.0),
-        "clip_id": sequence.get("clip_id"),
-        "status": "clip_request_pending",
-    }
-    write_jsonl(run_dir / "sequences.jsonl", sequence_record)
+    is_sequence = sequence.get("record_type") == "sequence" and bool(sequence.get("sequence_id"))
+    status_path = run_dir / ("sequences.jsonl" if is_sequence else "clips.jsonl")
+    if is_sequence:
+        sequence_record = {
+            "record_type": "sequence",
+            "sequence_id": sequence.get("sequence_id"),
+            "category": sequence.get("category"),
+            "event_count": sequence.get("event_count", 1),
+            "event_ids": sequence.get("event_ids", []),
+            "event_details": sequence.get("event_details", []),
+            "modifiers": sequence.get("modifiers", []),
+            "start_observed_at": sequence.get("start_observed_at"),
+            "end_observed_at": sequence.get("end_observed_at"),
+            "start_seconds": sequence.get("start_seconds"),
+            "end_seconds": sequence.get("end_seconds"),
+            "gap_seconds": sequence.get("gap_seconds", 5.0),
+            "clip_id": sequence.get("clip_id"),
+            "status": "clip_request_pending",
+        }
+        write_jsonl(status_path, sequence_record)
     try:
         request_aitum_clip(
             obs, sequence, run_dir, aitum_config,
             saved_during_shutdown=saved_during_shutdown,
         )
-        write_jsonl(run_dir / "sequences.jsonl", {
-            "record_type": "sequence_status",
+        write_jsonl(status_path, {
+            "record_type": "sequence_status" if is_sequence else "clip_status",
             "sequence_id": sequence.get("sequence_id"),
             "clip_id": sequence.get("clip_id"),
             "status": "clip_requested",
@@ -1044,8 +1047,8 @@ def save_kill_sequence(
             "saved_during_shutdown": saved_during_shutdown,
         })
     except Exception as exc:
-        write_jsonl(run_dir / "sequences.jsonl", {
-            "record_type": "sequence_status",
+        write_jsonl(status_path, {
+            "record_type": "sequence_status" if is_sequence else "clip_status",
             "sequence_id": sequence.get("sequence_id"),
             "clip_id": sequence.get("clip_id"),
             "status": "clip_request_failed",
