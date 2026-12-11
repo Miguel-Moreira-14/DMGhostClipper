@@ -28,6 +28,7 @@ from observer import (
     log_full_mode_live_event,
     individual_kill_signature,
     should_split_active_kill_candidate,
+    set_candidate_kill_timestamp,
     set_aitum_backtrack_state,
     save_kill_sequence,
     should_retry_with_more_output_tokens,
@@ -315,6 +316,63 @@ class RealtimeObserverTests(unittest.TestCase):
                 active, "ENEMY KILLED: PlayerB", ["enemy_killed"]
             )
         )
+
+    def test_downed_candidate_timestamp_moves_to_first_confirmed_kill(self):
+        candidate = {
+            "individual_kill_signature": "",
+            "first_seen_monotonic": 10.0,
+            "last_seen_monotonic": 14.0,
+            "elapsed_seconds": 5.0,
+            "observed_at": "downed",
+            "video_time_seconds": None,
+            "timing_source": "observer_monotonic",
+        }
+        changed = set_candidate_kill_timestamp(
+            candidate,
+            "5TH KILL",
+            ["ordinal_kill"],
+            now=20.0,
+            run_started=5.0,
+            observed_at="confirmed-kill",
+        )
+        self.assertTrue(changed)
+        self.assertEqual(candidate["first_seen_monotonic"], 20.0)
+        self.assertEqual(candidate["last_seen_monotonic"], 20.0)
+        self.assertEqual(candidate["elapsed_seconds"], 15.0)
+        self.assertEqual(candidate["observed_at"], "confirmed-kill")
+        self.assertEqual(candidate["individual_kill_signature"], "ORDINAL:5THKILL")
+
+    def test_benchmark_kill_timestamp_uses_current_media_cursor(self):
+        candidate = {"individual_kill_signature": ""}
+        changed = set_candidate_kill_timestamp(
+            candidate,
+            "6TH KILL",
+            ["ordinal_kill"],
+            now=50.0,
+            run_started=10.0,
+            observed_at="media-kill",
+            benchmark_mode=True,
+            media_position_seconds=420.125,
+        )
+        self.assertTrue(changed)
+        self.assertEqual(candidate["elapsed_seconds"], 420.125)
+        self.assertEqual(candidate["video_time_seconds"], 420.125)
+        self.assertEqual(candidate["timing_source"], "obs_media_cursor")
+
+    def test_downed_only_or_already_timestamped_candidate_is_not_reanchored(self):
+        candidate = {
+            "individual_kill_signature": "ORDINAL:5THKILL",
+            "first_seen_monotonic": 20.0,
+            "elapsed_seconds": 15.0,
+        }
+        self.assertFalse(set_candidate_kill_timestamp(
+            candidate, "ENEMY DOWNED", ["enemy_downed"], 30.0, 5.0, "later"
+        ))
+        self.assertFalse(set_candidate_kill_timestamp(
+            candidate, "6TH KILL", ["ordinal_kill"], 30.0, 5.0, "later"
+        ))
+        self.assertEqual(candidate["first_seen_monotonic"], 20.0)
+        self.assertEqual(candidate["elapsed_seconds"], 15.0)
 
     def test_same_kill_notice_with_changing_xp_does_not_split(self):
         first = individual_kill_signature("ENEMY KILLED: PlayerA +100 XP")
