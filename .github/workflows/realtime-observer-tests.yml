@@ -8,11 +8,15 @@ on:
     paths:
       - "experiments/qwen3vl/realtime_observer/**"
       - "experiments/qwen3vl/windows_ocr_worker.ps1"
+      - "backend/**"
+      - "scripts/evaluate_reference.py"
       - ".github/workflows/realtime-observer-tests.yml"
   pull_request:
     paths:
       - "experiments/qwen3vl/realtime_observer/**"
       - "experiments/qwen3vl/windows_ocr_worker.ps1"
+      - "backend/**"
+      - "scripts/evaluate_reference.py"
       - ".github/workflows/realtime-observer-tests.yml"
 
 permissions:
