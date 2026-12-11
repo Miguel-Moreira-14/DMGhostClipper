@@ -3012,7 +3012,7 @@ class ObserverDashboard:
                     )
                 if self.active_page == "matches":
                     self._render_secondary_page("matches")
-remove duplicate auto audit            elif event == "DASHBOARD_STOPPED":
+            elif event == "DASHBOARD_STOPPED":
                 self._set_log("Observer parado.", AMBER)
             return
 
