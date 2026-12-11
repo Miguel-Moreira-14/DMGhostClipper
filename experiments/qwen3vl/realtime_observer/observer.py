@@ -2247,6 +2247,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             transition = match_detector.observe(ocr_text)
             if transition is not None:
                 if transition.event == "started":
+                    close_active_kill_sequence()
                     save_match_record(run_dir, {
                         "event": "match_detected",
                         "signal": transition.signal,
@@ -2265,6 +2266,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     )
                     begin_detected_match(transition.signal)
                 elif transition.event == "ended":
+                    close_active_kill_sequence()
                     save_match_record(run_dir, {
                         "event": "match_detected_end",
                         "signal": transition.signal,
