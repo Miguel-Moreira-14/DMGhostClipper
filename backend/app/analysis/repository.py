@@ -63,6 +63,13 @@ class AnalysisRepository:
                     if extra:
                         candidate['combat_event']=json.loads(extra['payload'])
                         candidate['combat_event']['review']=candidate['review']
+                result['events'] = [
+                    json.loads(event_row['payload'])
+                    for event_row in db.execute(
+                        'SELECT payload FROM combat_events_v4 WHERE analysis_id=? ORDER BY rowid',
+                        (key,),
+                    )
+                ]
             return result
 
     def ensure_v4(self):
@@ -78,6 +85,28 @@ class AnalysisRepository:
         with self.store.connect() as db:
             db.executemany('INSERT OR IGNORE INTO observations_v4 VALUES(?,?,?)',
                 [(o.id,analysis_id,o.model_dump_json()) for o in observations])
+
+    def save_combat_events(self, analysis_id, events):
+        """Persist the individual-event/sequence ledger separately from clip candidates."""
+        rows = [
+            (event.id, analysis_id, None, event.model_dump_json())
+            for event in events
+        ]
+        relations = [
+            (analysis_id, event.id, child_id, 'group_child')
+            for event in events
+            for child_id in event.child_ids
+        ]
+        with self.store.connect() as db:
+            db.executemany(
+                'INSERT OR REPLACE INTO combat_events_v4 VALUES(?,?,?,?)',
+                rows,
+            )
+            if relations:
+                db.executemany(
+                    'INSERT OR IGNORE INTO combat_relations_v4 VALUES(?,?,?,?)',
+                    relations,
+                )
 
     def latest(self, job_id):
         with self.store.connect() as db:
@@ -102,7 +131,7 @@ class AnalysisRepository:
                         candidate['method'], json.dumps(candidate['evidence'], ensure_ascii=False)))
             if 'combat_event' in candidate:
                 event=candidate['combat_event']
-                db.execute('INSERT INTO combat_events_v4 VALUES(?,?,?,?)',
+                db.execute('INSERT OR REPLACE INTO combat_events_v4 VALUES(?,?,?,?)',
                     (event['id'],analysis_id,key,json.dumps(event,ensure_ascii=False)))
                 db.executemany('INSERT INTO combat_relations_v4 VALUES(?,?,?,?)',
                     [(analysis_id,event['id'],child,'group_child') for child in event['child_ids']])
