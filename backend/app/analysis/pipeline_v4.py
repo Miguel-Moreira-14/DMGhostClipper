@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 from . import media, providers, ocr, detection_v3, detection_v4, vision_v4
 from .combat_events import observation, candidate
-from .multikill_detector import group_kills
+from .multikill_detector import group_kills, clip_events_for_sequences
 from .evidence_fusion import fuse
 from .repository import now
 from .resources_v4 import ResourceMonitor
@@ -173,13 +173,28 @@ def run(engine,key,job,config,cancel):
         stage_started=time.monotonic()
         events,fusion=fuse(events,findings);save('fusion-decisions.json',fusion)
         groups=group_kills(events,boundaries,config.get('group_gap',5),config.get('group_max_duration',10),[s['time'] for s in visual+acoustic])
-        events+=groups
-        summary.update(event_count=len(events),kill_count=sum(e.category=='kill' for e in events),group_count=len(groups),candidate_count=len(events))
-        save('combat-events.json',[e.model_dump() for e in events])
+        all_events=list(events)+list(groups)
+        clip_events=clip_events_for_sequences(events,groups)
+        engine.repo.save_combat_events(key,all_events)
+        grouped_kill_count=len({
+            child_id for group in groups for child_id in group.child_ids
+        })
+        summary.update(
+            event_count=len(events),
+            kill_count=sum(e.category=='kill' for e in events),
+            individual_kill_count=sum(e.category=='kill' for e in events),
+            group_count=len(groups),
+            sequence_count=len(groups),
+            grouped_kill_count=grouped_kill_count,
+            candidate_count=len(clip_events),
+            clip_count=len(clip_events),
+        )
+        save('combat-events.json',[e.model_dump() for e in all_events])
+        save('clip-events.json',[e.model_dump() for e in clip_events])
         summary['timings']['fusion_and_grouping']=time.monotonic()-stage_started
         stage_started=time.monotonic()
-        for i,event in enumerate(events):
-            update(85+int(i/max(1,len(events))*14),f'V4 — pré-visualização {i+1}/{len(events)}')
+        for i,event in enumerate(clip_events):
+            update(85+int(i/max(1,len(clip_events))*14),f'V4 — pré-visualização {i+1}/{len(clip_events)}')
             c=candidate(event,duration);cid=engine.repo.add(key,c)
             try:media.preview(source,c['start'],c['end'],folder/f'{cid}.mp4',folder,cancel,decoder=decoder);engine.repo.preview(cid,f'{cid}.mp4')
             except media.Cancelled:raise
