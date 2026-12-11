@@ -1033,12 +1033,13 @@ def hud_trigger_result(candidate: dict[str, Any]) -> dict[str, Any] | None:
     priorities = [
         ("victory", "victory", r"\bVICTORY\b|\bWARZONE\s+WIN\b"),
         ("squad_wipe", "squad_wipe", r"\b(?:SQUAD|TEAM)\s+WIPE(?:D)?\b"),
+        # Individual kill notices take precedence over multi-kill banners.
         ("enemy_killed", "elimination", r"\bENEMY\s+KILLED\b"),
-        ("triple_kill", "triple_kill", r"\bTRIPLE\s+KILL\b"),
-        ("double_kill", "double_kill", r"\bDOUBLE\s+KILL\b"),
         ("ordinal_kill", "elimination", r"\b\d{1,3}\s*(?:ST|ND|RD|TH)\s*[:.,;|]?\s*KILL\b"),
         ("one_shot_one_kill", "elimination", r"\bONE\s+SHOT\s*[,;:]?\s*ONE\s+KILL\b"),
         ("elimination", "elimination", r"\bELIMINATION\b"),
+        ("triple_kill", "triple_kill", r"\bTRIPLE\s+KILL\b"),
+        ("double_kill", "double_kill", r"\bDOUBLE\s+KILL\b"),
     ]
     match = next(
         ((signal, category, pattern) for signal, category, pattern in priorities if signal in signals),
