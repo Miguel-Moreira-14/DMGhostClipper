@@ -678,6 +678,91 @@ class RealtimeObserverTests(unittest.TestCase):
             "ocr_text": "HEADSHOT",
         }))
 
+    def test_lower_centre_eliminated_box_confirms_kill_without_headshot(self):
+        text = "ELIMINATED"
+        boxes = [{
+            "text": "ELIMINATED",
+            "x_norm": 0.4188,
+            "y_norm": 0.7911,
+        }]
+        signals = detect_hud_signals(text, boxes)
+        self.assertIn("elimination_card", signals)
+        result = hud_trigger_result({
+            "signals": signals,
+            "ocr_text": text,
+            "ocr_word_boxes": boxes,
+        })
+        self.assertIsNotNone(result)
+        self.assertEqual(result["decision"], "save_clip")
+        self.assertEqual(result["category"], "elimination")
+
+    def test_lower_centre_eliminated_box_is_suppressed_on_scoreboard(self):
+        text = "MATCH STATUS SCOREBOARD GULAG TIMER CIRCLE TIMER ELIMINATED"
+        boxes = [{
+            "text": "ELIMINATED",
+            "x_norm": 0.4188,
+            "y_norm": 0.7911,
+        }]
+        self.assertEqual(detect_hud_signals(text, boxes), [])
+        self.assertIsNone(hud_trigger_result({
+            "signals": [],
+            "ocr_text": text,
+            "ocr_word_boxes": boxes,
+        }))
+
+    def test_downed_candidate_timestamp_moves_to_lower_centre_eliminated_card(self):
+        candidate = {
+            "individual_kill_signature": "",
+            "first_seen_monotonic": 10.0,
+            "last_seen_monotonic": 14.0,
+            "elapsed_seconds": 5.0,
+            "observed_at": "downed",
+            "video_time_seconds": None,
+            "timing_source": "observer_monotonic",
+        }
+        changed = set_candidate_kill_timestamp(
+            candidate,
+            "ELIMINATED",
+            ["elimination_card"],
+            now=20.0,
+            run_started=5.0,
+            observed_at="elimination-card",
+            benchmark_mode=True,
+            media_position_seconds=420.569,
+        )
+        self.assertTrue(changed)
+        self.assertEqual(candidate["first_seen_monotonic"], 20.0)
+        self.assertEqual(candidate["elapsed_seconds"], 420.569)
+        self.assertEqual(candidate["video_time_seconds"], 420.569)
+        self.assertEqual(candidate["timing_source"], "obs_media_cursor")
+        self.assertEqual(candidate["individual_kill_signature"], "NOTICE:ELIMINATED")
+
+    def test_finalization_routes_lower_centre_eliminated_card_without_qwen(self):
+        import tempfile
+        from concurrent.futures import ThreadPoolExecutor
+        from pathlib import Path
+
+        candidate = {
+            "event_id": "EVT-ELIMINATED-CARD",
+            "observed_at": "2026-12-11T22:36:20+00:00",
+            "elapsed_seconds": 420.569,
+            "ocr_text": "ELIMINATED",
+            "signals": ["elimination_card"],
+            "ocr_word_boxes": [{
+                "text": "ELIMINATED",
+                "x_norm": 0.4188,
+                "y_norm": 0.7911,
+            }],
+        }
+        pending = []
+        with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(max_workers=1) as executor:
+            finalize_candidate(
+                candidate, executor, default_config(), pending, 1, Path(folder), False
+            )
+        self.assertEqual(candidate["decision_source"], "hud_ocr")
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0][0].result()["category"], "elimination")
+
     def test_lower_centre_eliminated_kill_card_confirms_elimination(self):
         candidate = {
             "signals": ["enemy_downed", "headshot"],
