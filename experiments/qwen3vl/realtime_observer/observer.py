@@ -284,11 +284,38 @@ def is_menu_or_map_screen(text: str) -> bool:
     return len(matches) >= 3
 
 
-def detect_hud_signals(text: str) -> list[str]:
-    """Return HUD signals only outside the known Warzone map/scoreboard UI state."""
+def has_lower_centre_eliminated_box(ocr_word_boxes: list[dict[str, Any]] | None) -> bool:
+    """Find an ELIMINATED toast in its lower-centre HUD position."""
+    if not isinstance(ocr_word_boxes, list):
+        return False
+    for word in ocr_word_boxes:
+        if not isinstance(word, dict) or not re.search(
+            r"\bELIMINATED\b", str(word.get("text", "")), re.IGNORECASE
+        ):
+            continue
+        try:
+            x = float(word.get("x_norm"))
+            y = float(word.get("y_norm"))
+        except (TypeError, ValueError):
+            continue
+        if 0.25 <= x <= 0.75 and y >= 0.68:
+            return True
+    return False
+
+
+def detect_hud_signals(
+    text: str,
+    ocr_word_boxes: list[dict[str, Any]] | None = None,
+) -> list[str]:
+    """Detect explicit HUD signals, including a position-verified elimination card."""
     if not isinstance(text, str) or not text.strip() or is_menu_or_map_screen(text):
         return []
-    return [name for name, pattern in EVENT_PATTERNS.items() if pattern.search(text)]
+    signals = [
+        name for name, pattern in EVENT_PATTERNS.items() if pattern.search(text)
+    ]
+    if has_lower_centre_eliminated_box(ocr_word_boxes):
+        signals.append("elimination_card")
+    return signals
 
 
 def normalize_hud_text(text: str) -> str:
@@ -298,7 +325,8 @@ def normalize_hud_text(text: str) -> str:
 
 
 INDIVIDUAL_KILL_SIGNALS = {
-    "enemy_killed", "elimination", "ordinal_kill", "one_shot_one_kill"
+    "enemy_killed", "elimination", "elimination_card",
+    "ordinal_kill", "one_shot_one_kill"
 }
 
 
@@ -330,6 +358,8 @@ def individual_kill_signature(text: str) -> str:
                 "NOTICE:" + match.group(1).replace(" ", "_")
                 + (":" + victim if victim else "")
             )
+        if re.search(r"\bELIMINATED\b", normalized):
+            signatures.add("NOTICE:ELIMINATED")
         if "ONE SHOT" in normalized and "ONE KILL" in normalized:
             signatures.add("NOTICE:ONE_SHOT_ONE_KILL")
     return "|".join(sorted(signatures))
@@ -1274,24 +1304,9 @@ def has_confirmed_elimination_card(candidate: dict[str, Any]) -> bool:
     if is_menu_or_map_screen(text):
         return False
     signals = set(candidate.get("signals", []))
-    if not signals.intersection({"headshot", "enemy_downed"}):
+    if not signals.intersection({"headshot", "enemy_downed", "elimination_card"}):
         return False
-    boxes = candidate.get("ocr_word_boxes", [])
-    if not isinstance(boxes, list):
-        return False
-    for word in boxes:
-        if not isinstance(word, dict) or not re.search(
-            r"\bELIMINATED\b", str(word.get("text", "")), re.IGNORECASE
-        ):
-            continue
-        try:
-            x = float(word.get("x_norm"))
-            y = float(word.get("y_norm"))
-        except (TypeError, ValueError):
-            continue
-        if 0.25 <= x <= 0.75 and y >= 0.68:
-            return True
-    return False
+    return has_lower_centre_eliminated_box(candidate.get("ocr_word_boxes"))
 
 
 def hud_trigger_result(candidate: dict[str, Any]) -> dict[str, Any] | None:
@@ -1360,8 +1375,8 @@ def finalize_candidate(
 ) -> None:
     signals = set(candidate.get("signals", []))
     confirmed_signals = {
-        "enemy_killed", "elimination", "ordinal_kill", "one_shot_one_kill",
-        "double_kill", "triple_kill", "quad_kill", "multi_kill",
+        "enemy_killed", "elimination", "elimination_card", "ordinal_kill",
+        "one_shot_one_kill", "double_kill", "triple_kill", "quad_kill", "multi_kill",
         "squad_wipe", "victory"
     }
     if (
@@ -1443,8 +1458,8 @@ def log_full_mode_live_event(candidate: dict[str, Any], run_dir: Path) -> None:
     signals = set(candidate.get("signals", []))
     result = hud_trigger_result(candidate)
     if "enemy_downed" in signals and not signals.intersection({
-        "enemy_killed", "elimination", "ordinal_kill", "one_shot_one_kill",
-        "double_kill", "triple_kill", "quad_kill", "multi_kill",
+        "enemy_killed", "elimination", "elimination_card", "ordinal_kill",
+        "one_shot_one_kill", "double_kill", "triple_kill", "quad_kill", "multi_kill",
         "squad_wipe", "victory",
     }):
         category = "enemy_downed"
@@ -2603,7 +2618,7 @@ def run_observer(
             )
             frame_history.append(image_data)
             ocr_word_boxes = extract_ocr_words(ocr_result)
-            signals = detect_hud_signals(ocr_text)
+            signals = detect_hud_signals(ocr_text, ocr_word_boxes)
             last_debug_ocr_text = log_ocr_debug_sample(
                 run_dir,
                 last_debug_ocr_text,
