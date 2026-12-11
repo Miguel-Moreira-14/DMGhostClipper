@@ -253,7 +253,7 @@ As categorias são double_kill (2), triple_kill (3), quad_kill (4) e multi_kill 
 
 Os banners HUD DOUBLE KILL, TRIPLE KILL, QUAD KILL e MULTI/PENTA KILL são **modificadores/evidência**, nunca eliminações adicionais. Um banner isolado não cria uma sequência nem um clip. Quando existe também um aviso individual de eliminação no mesmo candidato OCR, o aviso individual é contado uma vez e o banner fica associado como modificador.
 
-As eliminações ficam em events.jsonl, as sequências completas em sequences.jsonl e o estado de clips individuais em clips.jsonl. Um clip de sequência nunca duplica os abates filhos como clips separados. A assinatura OCR também separa avisos quando muda a vítima ou o contador ordinal, mesmo antes de terminar a janela genérica de agrupamento visual.
+As eliminações ficam em events.jsonl, as sequências completas em sequences.jsonl e o estado de clips individuais em clips.jsonl. Um clip de sequência nunca duplica os abates filhos como clips separados. A assinatura OCR separa avisos quando há mudança inequívoca de vítima ou de contador ordinal; texto genérico como ELIMINATION não divide por si só um cartão de kill que continua visível. Um cartão inferior central com a palavra ELIMINATED, confirmado por uma caixa OCR nessa zona e acompanhado por HEADSHOT ou ENEMY DOWNED, pode confirmar a eliminação mesmo quando a notificação superior diz ENEMY DOWNED. Um derrube isolado ou a palavra ELIMINATED fora do cartão continuam sem gerar uma kill.
 
 A sequência só fecha quando passam **mais de 5 segundos** sem uma nova eliminação; exatamente 5 segundos continua a permitir outro abate na mesma sequência. A janela é medida entre os instantes de deteção das eliminações consecutivas, não pelo tempo total da sequência.
 
