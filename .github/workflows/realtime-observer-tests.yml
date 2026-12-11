@@ -56,3 +56,17 @@ jobs:
           }
       - name: Unit tests
         run: python -m unittest discover -s experiments/qwen3vl/realtime_observer -p "test_*.py" -v
+
+  backend-v6-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.lock.txt
+      - name: Run combat-event and V6 sequence tests
+        run: python -m pytest backend/tests/test_phase4.py -q
