@@ -23,7 +23,7 @@ Este módulo é autónomo e não importa a aplicação de produção, não abre 
 
 - A imagem enviada à IA é um screenshot separado da fonte OBS. Não altera a imagem apresentada no monitor nem reencoda a gravação do jogo.
 - Os screenshots de análise são enviados diretamente do Python para o Windows OCR através de memória (Base64 + stream WinRT), sem criar ficheiros temporários no disco. Os frames dos candidatos enviados ao Qwen são guardados apenas localmente para auditoria.
-- Os clips automáticos são pedidos ao Backtrack do Aitum Vertical através do vendor API local do OBS WebSocket, indicando explicitamente a largura e altura da canvas alvo. Vários eventos detetados antes de terminar a janela de 10 segundos sem atividade são agrupados num único pedido/clip; cada novo evento reinicia a contagem. A predefinição é 1080×1920, que é também a resolução por defeito do plugin; altera `aitum.canvas_width` e `aitum.canvas_height` no ficheiro de configuração se a tua canvas usar outra resolução.
+- Os clips automáticos são pedidos ao Backtrack do Aitum Vertical através do vendor API local do OBS WebSocket, indicando explicitamente a largura e altura da canvas alvo. Eventos não-kill usam a janela genérica de 10 segundos. Eliminações confirmadas seguem a regra V6 independente: agrupamento por intervalo máximo de 5 segundos entre abates consecutivos e um único pedido de clip por sequência. A predefinição é 1080×1920, que é também a resolução por defeito do plugin; altera `aitum.canvas_width` e `aitum.canvas_height` no ficheiro de configuração se a tua canvas usar outra resolução.
 - O Aitum responde se aceitou o pedido, mas a API atual não devolve o caminho final nem uma confirmação de conclusão do ficheiro. O observador regista o pedido aceite; confirma o MP4 na pasta definida em Backtrack Recording Path.
 - O perfil de captura para OCR usa 1600×900, qualidade JPEG 90 e 2 screenshots/s. Isto afeta apenas as imagens internas de análise: não altera a resolução, FPS, bitrate nem qualidade da transmissão OBS. O Qwen continua a receber no máximo uma imagem reduzida por candidato, contexto até 4096 tokens e resposta curta; só existe um pedido Qwen pendente de cada vez.
 - Os três frames originais do candidato continuam guardados localmente para auditoria, sem serem enviados todos ao Qwen.
@@ -128,7 +128,7 @@ Executa:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\experiments\qwen3vl\realtime_observer\start.ps1'
 ```
 
-Este é o modo normal: **a gravação automática fica ativa por defeito e não é pedida uma segunda confirmação GUARDAR**. Só é pedida a palavra-passe WebSocket. Quando é aprovado um evento, começa uma janela de 10 segundos sem novos eventos; cada novo evento aprovado reinicia a contagem. Quando passam 10 segundos sem novos eventos, é enviado um único pedido ao Aitum para o conjunto de eventos acumulados.
+Este é o modo normal: **a gravação automática fica ativa por defeito e não é pedida uma segunda confirmação GUARDAR**. Só é pedida a palavra-passe WebSocket. Para eventos não-kill, começa uma janela de 10 segundos sem novos eventos. As eliminações seguem a janela V6 de 5 segundos e só originam um pedido Aitum por sequência completa.
 
 No modo Backtrack, o buffer do Aitum tem de estar ativo; o Observer verifica-o e recusa pedidos se estiver inativo. O modo Jogo completo não depende do buffer Backtrack: usa os comandos de gravação da canvas vertical do Aitum.
 
@@ -225,7 +225,7 @@ A primeira versão guarda um rasto de evidências e decisões, mas **não altera
 - Jogo completo não inicia: confirma que a pasta selecionada no dashboard é a pasta de gravação da canvas Aitum, que a canvas é 1080×1920 e que o Aitum não está já a gravar manualmente.
 - Jogo completo não termina: revê o ocr-debug.jsonl e confirma se o OCR leu WARZONE, FIND A MATCH, CAMOS, PARTY e ONLINE / VIEW ALL FRIENDS no menu principal. A procura de partida não é o sinal de fim.
 - Gravação terminou sem clips: confirma o log analysis-process.log e report.json na pasta matches da sessão; a IA só exporta momentos com evidência suficiente, pelo que uma análise sem clips não significa que o ficheiro original se perdeu.
-- Clip Backtrack não aparece: confirma a pasta Backtrack Recording Path e a duração Backtrack Recording Length nas definições do Aitum. O pedido só é enviado após 10 segundos sem novos eventos; novos eventos reiniciam esta contagem.
+- Clip Backtrack não aparece: confirma a pasta Backtrack Recording Path e a duração Backtrack Recording Length nas definições do Aitum. Para eventos não-kill, o pedido só é enviado após 10 segundos sem novos eventos. As sequências de eliminações usam a regra V6 de 5 segundos.
 
 ## Segurança / isolamento
 
