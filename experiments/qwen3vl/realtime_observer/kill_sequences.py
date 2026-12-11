@@ -161,19 +161,21 @@ class KillSequenceTracker:
     def _close_active(self) -> dict[str, Any] | None:
         active = self._active
         self._active = None
-        if not active or len(active["events"]) < 2:
+        if not active or not active["events"]:
             return None
 
         events = active["events"]
         event_ids = [item["event_id"] for item in events]
         digest = hashlib.sha256("|".join(event_ids).encode("utf-8")).hexdigest()[:12].upper()
-        category = sequence_category(len(events))
         first = events[0]
         last = events[-1]
+        is_sequence = len(events) >= 2
+        category = sequence_category(len(events)) if is_sequence else "elimination"
+        sequence_id = f"SEQ-{digest}" if is_sequence else None
         return {
-            "record_type": "sequence",
-            "sequence_id": f"SEQ-{digest}",
-            "event_id": f"SEQ-{digest}",
+            "record_type": "sequence" if is_sequence else "elimination_clip",
+            "sequence_id": sequence_id,
+            "event_id": sequence_id or event_ids[0],
             "category": category,
             "event_count": len(events),
             "event_ids": event_ids,
