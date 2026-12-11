@@ -133,7 +133,7 @@ class AnalysisRepository:
                 event=candidate['combat_event']
                 db.execute('INSERT OR REPLACE INTO combat_events_v4 VALUES(?,?,?,?)',
                     (event['id'],analysis_id,key,json.dumps(event,ensure_ascii=False)))
-                db.executemany('INSERT INTO combat_relations_v4 VALUES(?,?,?,?)',
+                db.executemany('INSERT OR IGNORE INTO combat_relations_v4 VALUES(?,?,?,?)',
                     [(analysis_id,event['id'],child,'group_child') for child in event['child_ids']])
         return key
 
