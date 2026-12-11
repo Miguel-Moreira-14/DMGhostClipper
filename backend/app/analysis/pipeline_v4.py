@@ -8,7 +8,11 @@ from pathlib import Path
 import httpx
 from . import media, providers, ocr, detection_v3, detection_v4, vision_v4
 from .combat_events import observation, candidate
-from .multikill_detector import group_kills, clip_events_for_sequences
+from .multikill_detector import (
+    KILL_SEQUENCE_GAP_SECONDS,
+    group_kills,
+    clip_events_for_sequences,
+)
 from .evidence_fusion import fuse
 from .repository import now
 from .resources_v4 import ResourceMonitor
@@ -172,7 +176,11 @@ def run(engine,key,job,config,cancel):
         save('selection.json',selection)
         stage_started=time.monotonic()
         events,fusion=fuse(events,findings);save('fusion-decisions.json',fusion)
-        groups=group_kills(events,boundaries,config.get('group_gap',5),config.get('group_max_duration',10),[s['time'] for s in visual+acoustic])
+        groups=group_kills(
+            events,
+            boundaries=boundaries,
+            max_gap=KILL_SEQUENCE_GAP_SECONDS,
+        )
         all_events=list(events)+list(groups)
         clip_events=clip_events_for_sequences(events,groups)
         engine.repo.save_combat_events(key,all_events)
