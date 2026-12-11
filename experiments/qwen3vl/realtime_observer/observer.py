@@ -110,6 +110,17 @@ Regras obrigatórias:
 Responde exclusivamente no JSON exigido, em português de Portugal."""
 
 
+def ollama_timeout_seconds(config: dict[str, Any]) -> float:
+    """Bound a local vision request so shutdown cannot wait indefinitely."""
+    try:
+        requested = float(config.get("ollama", {}).get("timeout_seconds", 35))
+    except (TypeError, ValueError):
+        requested = 35.0
+    if requested <= 0:
+        requested = 35.0
+    return min(max(requested, 5.0), 120.0)
+
+
 def version_at_least(version: str, minimum: tuple[int, int, int]) -> bool:
     numbers = [int(item) for item in re.findall(r"\d+", version or "")]
     padded = (numbers + [0, 0, 0])[:3]
@@ -480,7 +491,7 @@ def qwen_review(
         },
         "messages": [{"role": "user", "content": prompt, "images": encoded}],
     }
-    timeout = float(config["ollama"].get("timeout_seconds", 35))
+    timeout = ollama_timeout_seconds(config)
     with httpx.Client(
         timeout=httpx.Timeout(timeout),
         trust_env=False,
@@ -2730,7 +2741,7 @@ def run_observer(
         # Allow already submitted local Qwen analyses to finish and log their decisions.
         for future, candidate in pending:
             try:
-                result = future.result(timeout=float(config["ollama"]["timeout_seconds"]) + 5)
+                result = future.result(timeout=ollama_timeout_seconds(config) + 5)
                 backtrack_save_enabled = (
                     auto_save and recording_mode == "backtrack"
                     and candidate.get("recording_mode") == "backtrack"
