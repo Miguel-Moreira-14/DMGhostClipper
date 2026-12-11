@@ -623,7 +623,7 @@ class RealtimeObserverTests(unittest.TestCase):
     def test_lower_centre_eliminated_kill_card_confirms_elimination(self):
         candidate = {
             "signals": ["enemy_downed", "headshot"],
-            "ocr_text": "ENEMY DOWNED PlayerA\\nHEADSHOT\\nELIMINATED: PlayerA",
+            "ocr_text": "ENEMY DOWNED PlayerA\nHEADSHOT\nELIMINATED: PlayerA",
             "ocr_word_boxes": [{
                 "text": "ELIMINATED",
                 "x_norm": 0.4188,
@@ -639,7 +639,7 @@ class RealtimeObserverTests(unittest.TestCase):
     def test_eliminated_word_outside_lower_centre_does_not_confirm(self):
         candidate = {
             "signals": ["headshot"],
-            "ocr_text": "HEADSHOT\\nELIMINATED",
+            "ocr_text": "HEADSHOT\nELIMINATED",
             "ocr_word_boxes": [{
                 "text": "ELIMINATED",
                 "x_norm": 0.4188,
@@ -671,7 +671,7 @@ class RealtimeObserverTests(unittest.TestCase):
             "event_id": "EVT-KILL-CARD",
             "observed_at": "2026-12-11T20:01:00+00:00",
             "elapsed_seconds": 398.297,
-            "ocr_text": "ENEMY DOWNED PlayerA\\nHEADSHOT\\nELIMINATED: PlayerA",
+            "ocr_text": "ENEMY DOWNED PlayerA\nHEADSHOT\nELIMINATED: PlayerA",
             "signals": ["enemy_downed", "headshot"],
             "ocr_word_boxes": [{
                 "text": "ELIMINATED",
