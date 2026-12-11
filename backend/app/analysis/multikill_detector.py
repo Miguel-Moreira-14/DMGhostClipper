@@ -3,6 +3,9 @@
 from .combat_events import CombatEvent, Confidence, identifier
 
 
+KILL_SEQUENCE_GAP_SECONDS = 5.0
+
+
 def category_for_kill_count(count: int) -> str:
     """Return one label for the whole sequence; five or more remain one sequence."""
     if count == 2:
