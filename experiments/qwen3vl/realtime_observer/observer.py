@@ -99,7 +99,7 @@ Regras obrigatórias:
 - Inspeciona as imagens; o texto OCR é uma pista e pode estar errado.
 - Não inventes texto, mortes, vítimas, nomes, contadores ou acontecimentos.
 - ENEMY DOWN / ENEMY DOWNED significa apenas derrube, nunca eliminação confirmada; não aproves um clip apenas por um derrube.
-- Um cartão de kill do HUD na zona inferior central com "ELIMINATED: nome", acompanhado por sinais de combate como HEADSHOT, confirma a eliminação mesmo que a notificação superior diga ENEMY DOWNED. A palavra ELIMINATED só conta quando está no cartão de kill, não em menus ou placares.
+- Um cartão de kill do HUD na zona inferior central com a palavra "ELIMINATED" confirma a eliminação, mesmo sem HEADSHOT ou ENEMY DOWNED na mesma amostra. A palavra só conta quando está nesse cartão de kill, não em menus ou placares.
 - ENEMY KILLED, ELIMINATION e avisos ordinais de KILL são sinais de eliminações individuais. DOUBLE KILL, TRIPLE KILL, QUAD KILL e MULTI/PENTA KILL são modificadores/medalhas, nunca eliminações adicionais.
 - Texto de SCOREBOARD, MATCH STATUS, GULAG TIMER, CIRCLE TIMER, LEGEND, SQUAD PING, mapa, placar ou menu não é uma notificação de kill, mesmo que contenha ELIMINATED ou nomes de jogadores.
 - MOST WANTED COMPLETE, BOUNTY COMPLETE, CONTRACT COMPLETE, DAILY CHALLENGE e qualquer missão/desafio concluído nunca significam vitória da partida.
