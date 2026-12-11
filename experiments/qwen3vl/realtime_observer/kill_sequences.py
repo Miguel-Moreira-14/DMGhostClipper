@@ -66,6 +66,7 @@ class KillSequenceTracker:
             raise ValueError("gap_seconds tem de estar entre 0,1 e 30 segundos.")
         self._active: dict[str, Any] | None = None
         self._pending_modifiers: list[dict[str, Any]] = []
+        self._seen_event_ids: set[str] = set()
 
     @property
     def active_event_count(self) -> int:
@@ -79,6 +80,7 @@ class KillSequenceTracker:
         """Drop pending state when source/mode changes; never join unrelated contexts."""
         self._active = None
         self._pending_modifiers.clear()
+        self._seen_event_ids.clear()
 
     def add_modifier(
         self, candidate: dict[str, Any], result: dict[str, Any]
@@ -118,6 +120,9 @@ class KillSequenceTracker:
 
         detail = _event_detail(candidate, result)
         event_id = detail["event_id"]
+        if event_id in self._seen_event_ids:
+            return None
+        self._seen_event_ids.add(event_id)
         event_time = float(detail["first_seen_monotonic"])
         last_seen = max(event_time, float(detail["last_seen_monotonic"]))
         if self._active and any(item["event_id"] == event_id for item in self._active["events"]):
