@@ -346,6 +346,14 @@ class ObsWebSocket:
             raise ObsWebSocketError("A imagem devolvida pelo OBS está vazia ou incompleta.")
         return image_bytes
 
+
+    def get_media_input_status(self, input_name: str) -> dict[str, Any]:
+        """Return the OBS Media Source playback position and state in milliseconds."""
+        input_name = str(input_name or "").strip()
+        if not input_name:
+            raise ValueError("O nome da fonte Media Source não pode ficar vazio.")
+        return self.request("GetMediaInputStatus", {"inputName": input_name})
+
     def get_replay_buffer_status(self) -> bool:
         response = self.request("GetReplayBufferStatus")
         return response.get("outputActive") is True
