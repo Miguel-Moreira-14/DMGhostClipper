@@ -31,6 +31,7 @@ from observer import (
     save_kill_sequence,
     should_retry_with_more_output_tokens,
     ollama_timeout_seconds,
+    media_input_position_seconds,
 )
 
 
@@ -354,6 +355,25 @@ class RealtimeObserverTests(unittest.TestCase):
             5.0,
         )
         self.assertEqual(ollama_timeout_seconds({}), 35.0)
+
+
+    def test_media_input_position_converts_milliseconds_to_video_seconds(self):
+        self.assertEqual(
+            media_input_position_seconds({"mediaCursor": 12345}),
+            12.345,
+        )
+        self.assertEqual(
+            media_input_position_seconds({"mediaDuration": 900010}, "mediaDuration"),
+            900.01,
+        )
+
+    def test_media_input_position_rejects_missing_invalid_or_nonfinite_values(self):
+        self.assertIsNone(media_input_position_seconds(None))
+        self.assertIsNone(media_input_position_seconds({}))
+        self.assertIsNone(media_input_position_seconds({"mediaCursor": -1}))
+        self.assertIsNone(media_input_position_seconds({"mediaCursor": "12000"}))
+        self.assertIsNone(media_input_position_seconds({"mediaCursor": True}))
+        self.assertIsNone(media_input_position_seconds({"mediaCursor": float("inf")}))
 
     def test_aitum_obs33_compatible_version_check(self):
         self.assertTrue(version_at_least("1.6.8", (1, 6, 7)))
