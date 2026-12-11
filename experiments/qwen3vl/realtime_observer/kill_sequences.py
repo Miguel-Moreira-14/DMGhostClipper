@@ -52,6 +52,9 @@ def _event_detail(candidate: dict[str, Any], result: dict[str, Any]) -> dict[str
         "event_id": str(candidate["event_id"]),
         "observed_at": candidate.get("observed_at"),
         "elapsed_seconds": round(float(candidate.get("elapsed_seconds", 0.0)), 3),
+        "notification_duration_seconds": round(
+            float(candidate.get("notification_duration_seconds", 0.0)), 3
+        ),
         "first_seen_monotonic": float(
             candidate.get("first_seen_monotonic", candidate.get("last_seen_monotonic", 0.0))
         ),
