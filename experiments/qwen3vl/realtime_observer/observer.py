@@ -337,6 +337,19 @@ def should_split_active_kill_candidate(
     current_signature = individual_kill_signature(current_text)
     return bool(previous_signature and current_signature and previous_signature != current_signature)
 
+def should_retry_with_more_output_tokens(
+    raw: dict[str, Any],
+    current_num_predict: int,
+    retry_num_predict: int = 256,
+) -> bool:
+    """Retry one valid-but-truncated Ollama response with a larger output budget."""
+    return (
+        isinstance(raw, dict)
+        and raw.get("done_reason") == "length"
+        and int(current_num_predict) < int(retry_num_predict)
+    )
+
+
 def parse_qwen_response(raw: dict[str, Any]) -> dict[str, Any]:
     message = raw.get("message")
     content = message.get("content") if isinstance(message, dict) else None
@@ -463,7 +476,7 @@ def qwen_review(
         "options": {
             "temperature": 0,
             "num_ctx": min(int(config["analysis"].get("num_ctx", 4096)), 4096),
-            "num_predict": min(int(config["analysis"].get("num_predict", 128)), 128),
+            "num_predict": min(max(int(config["analysis"].get("num_predict", 128)), 1), 256),
         },
         "messages": [{"role": "user", "content": prompt, "images": encoded}],
     }
@@ -505,6 +518,25 @@ def qwen_review(
                     f"| num_ctx={current_num_ctx}: {detail}"
                 )
         raw = response.json()
+        current_num_predict = int(body["options"]["num_predict"])
+        retry_num_predict = 256
+        if should_retry_with_more_output_tokens(raw, current_num_predict, retry_num_predict):
+            print(
+                f"[OLLAMA] Resposta truncada em {current_num_predict} tokens; "
+                f"a repetir uma vez com {retry_num_predict} tokens.",
+                flush=True,
+            )
+            body["options"]["num_predict"] = retry_num_predict
+            config["analysis"]["num_predict"] = retry_num_predict
+            response = client.post(OLLAMA_URL + "/api/chat", json=body)
+            if not response.is_success:
+                detail = ollama_error_detail(response)
+                if len(detail) > 1600:
+                    detail = detail[:1600] + "... [truncado]"
+                raise RuntimeError(
+                    f"Ollama HTTP {response.status_code} ao repetir resposta truncada: {detail}"
+                )
+            raw = response.json()
     return parse_qwen_response(raw)
 
 
