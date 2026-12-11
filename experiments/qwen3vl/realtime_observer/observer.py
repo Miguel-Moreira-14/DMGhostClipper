@@ -54,6 +54,8 @@ EVENT_PATTERNS = {
     "elimination": re.compile(r"\bELIMINATION\b", re.IGNORECASE),
     "double_kill": re.compile(r"\bDOUBLE\s+KILL\b", re.IGNORECASE),
     "triple_kill": re.compile(r"\bTRIPLE\s+KILL\b", re.IGNORECASE),
+    "quad_kill": re.compile(r"\bQUAD\s+KILL\b", re.IGNORECASE),
+    "multi_kill": re.compile(r"\b(?:PENTA|MULTI)\s+KILL\b", re.IGNORECASE),
     "squad_wipe": re.compile(r"\b(?:SQUAD|TEAM)\s+WIPE(?:D)?\b", re.IGNORECASE),
     "enemy_downed": re.compile(r"\bENEMY\s+DOWN(?:ED)?\b", re.IGNORECASE),
     "ordinal_kill": re.compile(r"\b\d{1,3}\s*(?:ST|ND|RD|TH)\s*[:.,;|]?\s*KILL\b", re.IGNORECASE),
@@ -70,6 +72,8 @@ QWEN_SCHEMA = {
             "type": "string",
             "enum": [
                 "enemy_downed", "elimination", "double_kill", "triple_kill",
+        "quad_kill", "multi_kill",
+                "quad_kill", "multi_kill",
                 "squad_wipe", "headshot_elimination", "victory",
                 "combat_highlight", "other_highlight", "unknown",
             ],
@@ -94,7 +98,7 @@ Regras obrigatórias:
 - Inspeciona as imagens; o texto OCR é uma pista e pode estar errado.
 - Não inventes texto, mortes, vítimas, nomes, contadores ou acontecimentos.
 - ENEMY DOWN / ENEMY DOWNED significa apenas derrube, nunca eliminação confirmada; não aproves um clip apenas por um derrube.
-- ENEMY KILLED, ELIMINATION, DOUBLE KILL, TRIPLE KILL e SQUAD/TEAM WIPED são sinais relevantes apenas se forem realmente visíveis como notificação de jogo.
+- ENEMY KILLED, ELIMINATION e avisos ordinais de KILL são sinais de eliminações individuais. DOUBLE KILL, TRIPLE KILL, QUAD KILL e MULTI/PENTA KILL são modificadores/medalhas, nunca eliminações adicionais.
 - Texto de SCOREBOARD, MATCH STATUS, GULAG TIMER, CIRCLE TIMER, LEGEND, SQUAD PING, mapa, placar ou menu não é uma notificação de kill, mesmo que contenha ELIMINATED ou nomes de jogadores.
 - MOST WANTED COMPLETE, BOUNTY COMPLETE, CONTRACT COMPLETE, DAILY CHALLENGE e qualquer missão/desafio concluído nunca significam vitória da partida.
 - VICTORY só é válido quando a imagem mostra claramente o ecrã/indicação de vitória da partida Warzone.
@@ -1038,8 +1042,10 @@ def hud_trigger_result(candidate: dict[str, Any]) -> dict[str, Any] | None:
         ("ordinal_kill", "elimination", r"\b\d{1,3}\s*(?:ST|ND|RD|TH)\s*[:.,;|]?\s*KILL\b"),
         ("one_shot_one_kill", "elimination", r"\bONE\s+SHOT\s*[,;:]?\s*ONE\s+KILL\b"),
         ("elimination", "elimination", r"\bELIMINATION\b"),
+        ("quad_kill", "quad_kill", r"\bQUAD\s+KILL\b"),
         ("triple_kill", "triple_kill", r"\bTRIPLE\s+KILL\b"),
         ("double_kill", "double_kill", r"\bDOUBLE\s+KILL\b"),
+        ("multi_kill", "multi_kill", r"\b(?:PENTA|MULTI)\s+KILL\b"),
     ]
     match = next(
         ((signal, category, pattern) for signal, category, pattern in priorities if signal in signals),
@@ -1078,7 +1084,8 @@ def finalize_candidate(
     signals = set(candidate.get("signals", []))
     confirmed_signals = {
         "enemy_killed", "elimination", "ordinal_kill", "one_shot_one_kill",
-        "double_kill", "triple_kill", "squad_wipe", "victory"
+        "double_kill", "triple_kill", "quad_kill", "multi_kill",
+        "squad_wipe", "victory"
     }
     if "enemy_downed" in signals and not signals.intersection(confirmed_signals):
         candidate["decision_source"] = "rule_unconfirmed"
@@ -1156,7 +1163,8 @@ def log_full_mode_live_event(candidate: dict[str, Any], run_dir: Path) -> None:
     result = hud_trigger_result(candidate)
     if "enemy_downed" in signals and not signals.intersection({
         "enemy_killed", "elimination", "ordinal_kill", "one_shot_one_kill",
-        "double_kill", "triple_kill", "squad_wipe", "victory",
+        "double_kill", "triple_kill", "quad_kill", "multi_kill",
+        "squad_wipe", "victory",
     }):
         category = "enemy_downed"
         decision = "ignore"
@@ -1679,7 +1687,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
 
             # A Double/Triple Kill banner may coexist with an individual kill toast
             # in the same OCR sample. Keep it as a modifier, never as another kill.
-            for modifier_category in ("double_kill", "triple_kill"):
+            for modifier_category in ("double_kill", "triple_kill", "quad_kill", "multi_kill"):
                 if modifier_category in set(candidate.get("signals", [])):
                     kill_sequence_tracker.add_modifier(
                         candidate, {"category": modifier_category,
