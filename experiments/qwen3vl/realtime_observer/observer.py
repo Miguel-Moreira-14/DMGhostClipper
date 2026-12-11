@@ -23,7 +23,12 @@ from PIL import Image
 
 from obs_ws import ObsWebSocket, ObsWebSocketError
 from match_lifecycle import MatchLifecycleDetector
-from kill_sequences import KillSequenceTracker, is_individual_elimination, is_sequence_modifier
+from kill_sequences import (
+    KillSequenceTracker,
+    has_individual_kill_signal,
+    is_individual_elimination,
+    is_sequence_modifier,
+)
 from match_recording import (
     build_match_analyzer_command,
     discover_aitum_recording_directory,
@@ -744,12 +749,19 @@ def log_candidate_result(
     image_path = candidate.get("image_path")
     record = {
         "record_type": (
-            "elimination" if is_individual_elimination(qwen_result)
+            "elimination" if (
+                is_individual_elimination(qwen_result)
+                or has_individual_kill_signal(candidate)
+            )
             else "kill_modifier" if is_sequence_modifier(qwen_result)
             else "event"
         ),
         "event_id": candidate["event_id"],
-        "category": qwen_result.get("category") if isinstance(qwen_result, dict) else "unknown",
+        "category": (
+            "elimination" if has_individual_kill_signal(candidate)
+            else qwen_result.get("category") if isinstance(qwen_result, dict)
+            else "unknown"
+        ),
         "observed_at": candidate["observed_at"],
         "elapsed_seconds": round(candidate["elapsed_seconds"], 3),
         "ocr_text": candidate["ocr_text"],
@@ -1021,9 +1033,9 @@ def hud_trigger_result(candidate: dict[str, Any]) -> dict[str, Any] | None:
     priorities = [
         ("victory", "victory", r"\bVICTORY\b|\bWARZONE\s+WIN\b"),
         ("squad_wipe", "squad_wipe", r"\b(?:SQUAD|TEAM)\s+WIPE(?:D)?\b"),
+        ("enemy_killed", "elimination", r"\bENEMY\s+KILLED\b"),
         ("triple_kill", "triple_kill", r"\bTRIPLE\s+KILL\b"),
         ("double_kill", "double_kill", r"\bDOUBLE\s+KILL\b"),
-        ("enemy_killed", "elimination", r"\bENEMY\s+KILLED\b"),
         ("ordinal_kill", "elimination", r"\b\d{1,3}\s*(?:ST|ND|RD|TH)\s*[:.,;|]?\s*KILL\b"),
         ("one_shot_one_kill", "elimination", r"\bONE\s+SHOT\s*[,;:]?\s*ONE\s+KILL\b"),
         ("elimination", "elimination", r"\bELIMINATION\b"),
@@ -1638,22 +1650,44 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
     next_tick = time.monotonic()
     stop_reason = "normal"
 
+    def close_active_kill_sequence(saved_during_shutdown: bool = False) -> None:
+        sequence = kill_sequence_tracker.close_now()
+        if sequence is not None:
+            save_kill_sequence(
+                obs, sequence, run_dir, config["aitum"],
+                saved_during_shutdown=saved_during_shutdown,
+            )
+        kill_sequence_tracker.reset()
+
     def route_approved_backtrack_result(
         candidate: dict[str, Any],
         result: dict[str, Any],
     ) -> None:
         """Route confirmed individual kills into sequences; other highlights stay separate."""
         nonlocal scheduled_save
-        if is_individual_elimination(result):
-            completed_sequence = kill_sequence_tracker.add_kill(candidate, result)
+        individual_kill = (
+            is_individual_elimination(result) or has_individual_kill_signal(candidate)
+        )
+        if individual_kill:
+            kill_result = result if is_individual_elimination(result) else {
+                **result, "category": "elimination"
+            }
+            completed_sequence = kill_sequence_tracker.add_kill(candidate, kill_result)
             if completed_sequence is not None:
                 save_kill_sequence(obs, completed_sequence, run_dir, config["aitum"])
+
+            # A Double/Triple Kill banner may coexist with an individual kill toast
+            # in the same OCR sample. Keep it as a modifier, never as another kill.
+            for modifier_category in ("double_kill", "triple_kill"):
+                if modifier_category in set(candidate.get("signals", [])):
+                    kill_sequence_tracker.add_modifier(
+                        candidate, {"category": modifier_category,
+                                    "event_summary": "Banner HUD associado como modificador."}
+                    )
+
             emit_dashboard("DASHBOARD_BATCH", {
                 "event_count": kill_sequence_tracker.active_event_count,
-                "event_ids": [
-                    item["event_id"]
-                    for item in (kill_sequence_tracker._active or {}).get("events", [])
-                ],
+                "event_ids": kill_sequence_tracker.active_event_ids,
                 "sequence_pending": kill_sequence_tracker.active_event_count >= 2,
                 "remaining_seconds": max(
                     0.0,
@@ -1860,6 +1894,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     config["capture"],
                 )
                 previous_source = source_name
+                close_active_kill_sequence()
                 source_name = requested_source
                 frame_history.clear()
                 active_candidate = None
@@ -1988,6 +2023,8 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     or "A alteração de modo foi cancelada; a captura anterior continua selecionada."
                 )
             else:
+                if recording_mode == "backtrack":
+                    close_active_kill_sequence()
                 recording_mode = requested_mode
                 pending_recording_mode = None
                 mode_generation += 1
@@ -2359,11 +2396,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 )
 
             current_now = time.monotonic()
-            if (
-                auto_save
-                and recording_mode == "backtrack"
-                and candidate.get("recording_mode") == "backtrack"
-            ):
+            if auto_save and recording_mode == "backtrack":
                 completed_sequence = kill_sequence_tracker.flush(
                     current_now,
                     blocked=active_candidate is not None or len(pending) > 0,
