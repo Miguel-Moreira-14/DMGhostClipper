@@ -244,11 +244,13 @@ O Observer mantém agora três entidades separadas:
 
 1. **Eliminação:** cada aviso individual aprovado é registado com o seu event_id em events.jsonl.
 2. **Sequência:** duas ou mais eliminações pertencem à mesma sequência quando o intervalo entre eliminações consecutivas é de, no máximo, 5 segundos. A sequência é guardada em sequences.jsonl com sequence_id, categoria e os IDs individuais.
-3. **Clip:** uma sequência fechada origina um único pedido ao Backtrack Aitum, identificado com clip_id e associado ao sequence_id.
+3. **Clip:** cada sequência origina um único pedido ao Backtrack Aitum, identificado com clip_id e associado ao sequence_id. Uma eliminação isolada pode continuar a originar um clip individual, sem criar uma sequência.
 
 As categorias são double_kill (2), triple_kill (3), quad_kill (4) e multi_kill (5 ou mais). Uma eliminação sem outra eliminação dentro da janela continua a poder originar um clip individual.
 
-Os banners HUD DOUBLE KILL e TRIPLE KILL são **modificadores/evidência**, nunca eliminações adicionais. Um banner isolado não cria uma sequência nem um clip. Quando existe também um aviso individual de eliminação no mesmo candidato OCR, o aviso individual é contado uma vez e o banner fica associado como modificador.
+Os banners HUD DOUBLE KILL, TRIPLE KILL, QUAD KILL e MULTI/PENTA KILL são **modificadores/evidência**, nunca eliminações adicionais. Um banner isolado não cria uma sequência nem um clip. Quando existe também um aviso individual de eliminação no mesmo candidato OCR, o aviso individual é contado uma vez e o banner fica associado como modificador.
+
+As eliminações ficam em events.jsonl, as sequências completas em sequences.jsonl e o estado de clips individuais em clips.jsonl. Um clip de sequência nunca duplica os abates filhos como clips separados. A assinatura OCR também separa avisos quando muda a vítima ou o contador ordinal, mesmo antes de terminar a janela genérica de agrupamento visual.
 
 A sequência só fecha quando passam **mais de 5 segundos** sem uma nova eliminação; exatamente 5 segundos continua a permitir outro abate na mesma sequência. A janela é medida entre os instantes de deteção das eliminações consecutivas, não pelo tempo total da sequência.
 
