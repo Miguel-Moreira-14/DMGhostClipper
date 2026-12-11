@@ -2293,7 +2293,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 ):
                     candidate = active_candidate
                     active_candidate = None
-                    candidate["elapsed_seconds"] = max(
+                    candidate["notification_duration_seconds"] = max(
                         0.0, candidate["last_seen_monotonic"] - candidate["first_seen_monotonic"]
                     )
                     if recording_mode == "full":
@@ -2339,7 +2339,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             ):
                 candidate = active_candidate
                 active_candidate = None
-                candidate["elapsed_seconds"] = max(
+                candidate["notification_duration_seconds"] = max(
                     0.0, candidate["last_seen_monotonic"] - candidate["first_seen_monotonic"]
                 )
                 if recording_mode == "full":
