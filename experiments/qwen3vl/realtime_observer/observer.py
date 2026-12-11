@@ -2731,9 +2731,16 @@ def run_observer(
                     active_candidate["signals"] = sorted(
                         set(active_candidate["signals"]).union(signals)
                     )
-                    current_kill_signature = individual_kill_signature(ocr_text)
-                    if current_kill_signature and not active_candidate.get("individual_kill_signature"):
-                        active_candidate["individual_kill_signature"] = current_kill_signature
+                    set_candidate_kill_timestamp(
+                        active_candidate,
+                        ocr_text,
+                        signals,
+                        now,
+                        run_started,
+                        now_utc,
+                        benchmark_mode=benchmark_mode,
+                        media_position_seconds=media_position_seconds,
+                    )
                     normalized = normalize_hud_text(ocr_text)
                     previous = normalize_hud_text(active_candidate["ocr_text"])
                     if normalized and normalized not in previous:
