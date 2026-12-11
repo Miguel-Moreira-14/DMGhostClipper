@@ -48,14 +48,35 @@ def evaluate_analysis(engine, analysis, tolerance=5, reviews=None):
     # Hash verification also applies to historical runs without an input manifest.
     source=engine.store.uploads/job['stored_name']
     with source.open('rb') as stream: digest=hashlib.file_digest(stream,'sha256').hexdigest()
-    reference_path=REFERENCE
-    reference=json.loads(reference_path.read_text(encoding='utf-8'))
-    if digest!=reference['video']['sha256']:
-        for path in sorted(REFERENCE.parents[1].glob('*/reference.v2.json')):
-            value=json.loads(path.read_text(encoding='utf-8'))
-            if value['video']['sha256']==digest:
-                reference,reference_path=value,path;break
-        else: raise ValueError('Este vídeo não tem uma referência humana associada. Resultados disponíveis para revisão, sem métricas de precisão/recall.')
+    # Validation datasets are private/local and may not be present in a fresh clone.
+    # Search all available references by source hash; never assume the default file exists.
+    reference_path = None
+    reference = None
+    reference_root = REFERENCE.parents[1]
+    reference_candidates = []
+
+    if REFERENCE.is_file():
+        reference_candidates.append(REFERENCE)
+
+    if reference_root.is_dir():
+        reference_candidates.extend(
+            path
+            for path in sorted(reference_root.glob('*/reference.v2.json'))
+            if path != REFERENCE
+        )
+
+    for path in reference_candidates:
+        value = json.loads(path.read_text(encoding='utf-8'))
+        if value.get('video', {}).get('sha256') == digest:
+            reference = value
+            reference_path = path
+            break
+
+    if reference is None or reference_path is None:
+        raise ValueError(
+            'Este vídeo não tem uma referência humana associada. '
+            'Resultados disponíveis para revisão, sem métricas de precisão/recall.'
+        )
     import copy
     analysis=copy.deepcopy(analysis)
     multi_kill_categories = {
