@@ -234,6 +234,7 @@ A primeira versão guarda um rasto de evidências e decisões, mas **não altera
 - A palavra-passe OBS é pedida em cada sessão e nunca é gravada no config nem nos logs.
 - O arranque normal ativa a gravação automática no Aitum; usa -ObserveOnly apenas para OCR e registo de texto, sem análise Qwen nem clips.
 - Usa --benchmark para executar OCR, Qwen e o agrupamento de sequências V6 sem iniciar/parar o Backtrack, sem alterar definições do Aitum e sem pedir clips. Os resultados ficam em events.jsonl e sequences.jsonl; clips.jsonl também é usado quando surge uma eliminação isolada. Os pedidos de gravação são assinalados como suprimidos.
+- Em modo benchmark, o Observer lê GetMediaInputStatus da fonte OBS para usar mediaCursor como timestamp do VOD, guarda media-clock.jsonl e termina automaticamente quando mediaState passa a OBS_MEDIA_STATE_ENDED. Confirma que a fonte é uma Media Source, que Loop está desativado e que a reprodução é iniciada depois de o Observer indicar que está a observar.
 - O benchmark é indicado para reproduzir um VOD através de uma Media Source do OBS e avaliar a deteção sem criar ficheiros de replay.
 - Não importa módulos da aplicação de produção nem acede à base de dados original.
 
