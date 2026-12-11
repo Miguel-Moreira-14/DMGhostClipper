@@ -156,7 +156,7 @@ def router(engine):
 
     @api.get('/analyses/{analysis_id}/diagnostics/{filename}')
     def diagnostic_file(analysis_id: str,filename: str):
-        if not re.fullmatch(r'[a-f0-9]{32}',analysis_id) or not re.fullmatch(r'(vision-\d+|window-error-\d+|summary|selection|burst-selection|state-intervals|observations|combat-events|fusion-decisions|visual-signals|audio-signals|ocr-all|ocr-decisions|speech-decisions|dedup-decisions|transcript)\.json',filename):
+        if not re.fullmatch(r'[a-f0-9]{32}',analysis_id) or not re.fullmatch(r'(vision-\d+|window-error-\d+|summary|selection|burst-selection|state-intervals|observations|combat-events|clip-events|fusion-decisions|visual-signals|audio-signals|ocr-all|ocr-decisions|speech-decisions|dedup-decisions|transcript)\.json',filename):
             raise HTTPException(404,'Diagnóstico não encontrado.')
         path=engine.root/analysis_id/filename
         if not path.is_file(): raise HTTPException(404,'Diagnóstico ainda não disponível.')
