@@ -929,16 +929,55 @@ def clip_batch_is_ready(
     )
 
 
+
 def request_aitum_clip(
     obs: ObsWebSocket,
     candidate: dict[str, Any],
     run_dir: Path,
     aitum_config: dict[str, Any],
     saved_during_shutdown: bool = False,
-) -> None:
-    """Ask Aitum Vertical to save Backtrack from the configured canvas."""
+    benchmark_mode: bool = False,
+) -> bool:
+    """Request an Aitum Backtrack clip, or log the suppressed request in benchmark mode."""
+    event_ids = list(candidate.get("event_ids") or [candidate["event_id"]])
+    event_details = list(candidate.get("event_details") or [])
     width = int(aitum_config["canvas_width"])
     height = int(aitum_config["canvas_height"])
+
+    if benchmark_mode:
+        record = {
+            "record_type": "clip",
+            "clip_id": candidate.get("clip_id"),
+            "sequence_id": candidate.get("sequence_id"),
+            "category": candidate.get("clip_category", candidate.get("category")),
+            "event_id": candidate["event_id"],
+            "event_ids": event_ids,
+            "event_count": len(event_ids),
+            "event_details": event_details,
+            "modifiers": candidate.get("modifiers", []),
+            "sequence_start_seconds": candidate.get("start_seconds"),
+            "sequence_end_seconds": candidate.get("end_seconds"),
+            "decision": "save_clip",
+            "clip_saved": None,
+            "clip_save_requested": False,
+            "clip_request_suppressed": True,
+            "clip_save_backend": "benchmark_dry_run",
+            "aitum_canvas_width": width,
+            "aitum_canvas_height": height,
+            "saved_replay_path": None,
+            "visual_confirmation": False,
+            "kill_confirmed": False,
+            "saved_during_shutdown": saved_during_shutdown,
+            "suppressed_at": utc_now(),
+        }
+        write_jsonl(run_dir / "events.jsonl", record)
+        print(
+            f"[BENCHMARK] Pedido de clip suprimido para {len(event_ids)} evento(s); "
+            "nenhum comando foi enviado ao Aitum.",
+            flush=True,
+        )
+        return False
+
     status = obs.get_aitum_status(width, height)
     if status.get("success") is not True:
         raise RuntimeError(
@@ -955,8 +994,6 @@ def request_aitum_clip(
     if response.get("success") is not True:
         raise RuntimeError("O Aitum não aceitou o pedido para guardar Backtrack.")
 
-    event_ids = list(candidate.get("event_ids") or [candidate["event_id"]])
-    event_details = list(candidate.get("event_details") or [])
     record = {
         "record_type": "clip",
         "clip_id": candidate.get("clip_id"),
@@ -989,7 +1026,7 @@ def request_aitum_clip(
         f"na canvas {width}x{height}. Confirma o MP4 na pasta Backtrack Recording Path.",
         flush=True,
     )
-
+    return True
 
 
 
@@ -999,8 +1036,9 @@ def save_kill_sequence(
     run_dir: Path,
     aitum_config: dict[str, Any],
     saved_during_shutdown: bool = False,
+    benchmark_mode: bool = False,
 ) -> None:
-    """Persist the sequence entity separately, then request exactly one clip."""
+    """Persist a kill sequence and either request one clip or suppress it in benchmark mode."""
     if not sequence:
         return
 
@@ -1025,19 +1063,22 @@ def save_kill_sequence(
         }
         write_jsonl(status_path, sequence_record)
     try:
-        request_aitum_clip(
+        clip_requested = request_aitum_clip(
             obs, sequence, run_dir, aitum_config,
             saved_during_shutdown=saved_during_shutdown,
+            benchmark_mode=benchmark_mode,
         )
         write_jsonl(status_path, {
             "record_type": "sequence_status" if is_sequence else "clip_status",
             "sequence_id": sequence.get("sequence_id"),
             "clip_id": sequence.get("clip_id"),
-            "status": "clip_requested",
-            "requested_at": utc_now(),
+            "status": "clip_requested" if clip_requested else "benchmark_request_suppressed",
+            "requested_at": utc_now() if clip_requested else None,
+            "suppressed_at": utc_now() if not clip_requested else None,
         })
         emit_dashboard("DASHBOARD_CLIP", {
-            "accepted": True,
+            "accepted": clip_requested,
+            "suppressed": not clip_requested,
             "record_type": "clip",
             "sequence_id": sequence.get("sequence_id"),
             "clip_id": sequence.get("clip_id"),
@@ -1066,6 +1107,7 @@ def save_kill_sequence(
             "saved_during_shutdown": saved_during_shutdown,
         })
         print(f"[ERRO AITUM] Falhou o clip {sequence.get('clip_id')}: {exc}", flush=True)
+
 
 def persist_candidate_images(candidate: dict[str, Any], run_dir: Path) -> None:
     """Persist every screenshot passed to Qwen so decisions remain auditable."""
@@ -1674,16 +1716,23 @@ def doctor(config_path: Path, password: str) -> int:
     return 0
 
 
-def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
+def run_observer(
+    config_path: Path,
+    password: str,
+    auto_save: bool,
+    benchmark_mode: bool = False,
+) -> int:
     config = load_config(config_path)
     source_name = str(config["obs"]["source_name"])
     run_dir = create_event_directory(Path(config["storage"]["directory"]).expanduser())
     print(f"Resultados locais desta sessão: {run_dir}")
     print(f"Fonte OBS: {source_name}")
-    print(
-        "Modo: GUARDA AUTOMÁTICA" if auto_save
-        else "Modo: OBSERVAÇÃO (não guarda clips)"
-    )
+    if benchmark_mode:
+        print("Modo: BENCHMARK (OCR + Qwen + sequências V6; ações Aitum desativadas).")
+    elif auto_save:
+        print("Modo: GUARDA AUTOMÁTICA")
+    else:
+        print("Modo: OBSERVAÇÃO (OCR sem análise Qwen nem clips).")
     print("O jogo e a imagem apresentada no ecrã não são alterados.")
     print("Ollama só é contactado em 127.0.0.1:11434. Ctrl+C para terminar.")
 
@@ -1723,6 +1772,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             save_kill_sequence(
                 obs, sequence, run_dir, config["aitum"],
                 saved_during_shutdown=saved_during_shutdown,
+                benchmark_mode=benchmark_mode,
             )
         kill_sequence_tracker.reset()
 
@@ -1741,7 +1791,10 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             }
             completed_sequence = kill_sequence_tracker.add_kill(candidate, kill_result)
             if completed_sequence is not None:
-                save_kill_sequence(obs, completed_sequence, run_dir, config["aitum"])
+                save_kill_sequence(
+                    obs, completed_sequence, run_dir, config["aitum"],
+                    benchmark_mode=benchmark_mode,
+                )
 
             # A Double/Triple Kill banner may coexist with an individual kill toast
             # in the same OCR sample. Keep it as a modifier, never as another kill.
@@ -2039,6 +2092,11 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     begin_detected_match(match_detector.last_signal or "JOGO JÁ EM CURSO", "folder_selected")
 
         requested_mode = control.get("mode")
+        if benchmark_mode and requested_mode == "full":
+            error = "O modo Jogo Completo está bloqueado durante o benchmark; usa apenas Backtrack lógico."
+            emit_mode_status(error)
+            requested_mode = recording_mode
+
         if requested_mode in {"backtrack", "full"} and not auto_save:
             error = "A gravação automática está desativada neste arranque do Observer."
             emit_mode_status(error)
@@ -2058,10 +2116,12 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
 
             if may_switch:
                 try:
-                    # Backtrack and Full Match are exclusive capture modes.
-                    backtrack_active = set_aitum_backtrack_state(
-                        obs, config, requested_mode == "backtrack"
-                    )
+                    # Benchmark mode changes only the Observer's logical mode;
+                    # it never starts or stops the real Aitum Backtrack buffer.
+                    if not benchmark_mode:
+                        backtrack_active = set_aitum_backtrack_state(
+                            obs, config, requested_mode == "backtrack"
+                        )
                 except Exception as exc:
                     error = f"Não foi possível alterar o Backtrack do Aitum: {exc}"
                     if previous_mode == "backtrack" and requested_mode == "off":
@@ -2166,7 +2226,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             if not version_at_least(aitum_version, (1, 6, 7)):
                 print("[AVISO AITUM] Aitum < 1.6.7: atualiza o plugin para OBS 33 antes de testar guardados.")
         except Exception as exc:
-            if auto_save:
+            if auto_save and not benchmark_mode:
                 raise RuntimeError(
                     "Não foi possível comunicar com o Aitum Vertical pelo OBS WebSocket. "
                     "Confirma que o plugin está instalado/ativo e que o OBS WebSocket está ligado. "
@@ -2195,7 +2255,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             aitum_backtrack_config_source = str(exc)
             print(f"[AVISO AITUM] Não foi possível verificar o arranque automático de Backtrack: {exc}", flush=True)
 
-        if auto_save:
+        if auto_save and not benchmark_mode:
             try:
                 backtrack_active = set_aitum_backtrack_state(obs, config, True)
                 aitum_status_data["backtrack"] = backtrack_active
@@ -2205,6 +2265,12 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 recording_mode = "off"
                 aitum_status_data["backtrack"] = False
                 print(f"[AVISO AITUM] Não foi possível iniciar Backtrack; modos desligados: {exc}", flush=True)
+        elif benchmark_mode:
+            print(
+                "[BENCHMARK] Backtrack real não será iniciado, parado nem utilizado; "
+                "os pedidos de clips serão apenas registados.",
+                flush=True,
+            )
         else:
             recording_mode = "off"
             print("[AITUM] Modo de observação: nenhum modo de captura será iniciado.", flush=True)
@@ -2229,8 +2295,10 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
             recording_directory = None
             recording_directory_source = str(exc)
             print(f"[AITUM] Não foi possível descobrir a pasta de gravação: {exc}", flush=True)
-        if not auto_save:
-            print("[AITUM] Modo de observação: nenhum Backtrack será guardado.")
+        if benchmark_mode:
+            print("[BENCHMARK] Análise V6 ativa; nenhuma gravação ou alteração do Aitum será executada.")
+        elif not auto_save:
+            print("[AITUM] Modo de observação: não há análise Qwen nem pedidos Backtrack.")
 
         emit_dashboard("DASHBOARD_READY", {
             "observer": True,
@@ -2485,7 +2553,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 log_candidate_result(
                     run_dir, candidate, qwen_result, error,
                     (
-                        auto_save and recording_mode == "backtrack"
+                        auto_save and not benchmark_mode and recording_mode == "backtrack"
                         and candidate.get("recording_mode") == "backtrack"
                         and candidate.get("mode_generation") == mode_generation
                     ), saved_path
@@ -2498,7 +2566,10 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     blocked=active_candidate is not None or len(pending) > 0,
                 )
                 if completed_sequence is not None:
-                    save_kill_sequence(obs, completed_sequence, run_dir, config["aitum"])
+                    save_kill_sequence(
+                    obs, completed_sequence, run_dir, config["aitum"],
+                    benchmark_mode=benchmark_mode,
+                )
 
             if recording_mode == "backtrack" and clip_batch_is_ready(
                 scheduled_save,
@@ -2510,9 +2581,13 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 scheduled_save = None
                 batch_candidate = batch["candidate"]
                 try:
-                    request_aitum_clip(obs, batch_candidate, run_dir, config["aitum"])
+                    clip_requested = request_aitum_clip(
+                        obs, batch_candidate, run_dir, config["aitum"],
+                        benchmark_mode=benchmark_mode,
+                    )
                     emit_dashboard("DASHBOARD_CLIP", {
-                        "accepted": True,
+                        "accepted": clip_requested,
+                        "suppressed": not clip_requested,
                         "event_count": batch_candidate.get("event_count", 1),
                         "event_ids": batch_candidate.get("event_ids", []),
                     })
@@ -2629,14 +2704,17 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     and candidate.get("recording_mode") == "backtrack"
                     and candidate.get("mode_generation") == mode_generation
                 )
-                log_candidate_result(run_dir, candidate, result, None, backtrack_save_enabled)
+                log_candidate_result(
+                    run_dir, candidate, result, None,
+                    backtrack_save_enabled and not benchmark_mode,
+                )
                 if backtrack_save_enabled and result.get("decision") == "save_clip":
                     route_approved_backtrack_result(candidate, result)
             except Exception as exc:
                 log_candidate_result(
                     run_dir, candidate, None, str(exc),
                     (
-                        auto_save and recording_mode == "backtrack"
+                        auto_save and not benchmark_mode and recording_mode == "backtrack"
                         and candidate.get("recording_mode") == "backtrack"
                         and candidate.get("mode_generation") == mode_generation
                     ),
@@ -2648,6 +2726,7 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                 save_kill_sequence(
                     obs, pending_sequence, run_dir, config["aitum"],
                     saved_during_shutdown=True,
+                    benchmark_mode=benchmark_mode,
                 )
 
         # On Ctrl+C, flush the single accumulated batch once instead of
@@ -2660,11 +2739,14 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
                     f"{batch_candidate.get('event_count', 1)} evento(s).",
                     flush=True,
                 )
-                request_aitum_clip(
-                    obs, batch_candidate, run_dir, config["aitum"], saved_during_shutdown=True
+                clip_requested = request_aitum_clip(
+                    obs, batch_candidate, run_dir, config["aitum"],
+                    saved_during_shutdown=True,
+                    benchmark_mode=benchmark_mode,
                 )
                 emit_dashboard("DASHBOARD_CLIP", {
-                    "accepted": True,
+                    "accepted": clip_requested,
+                    "suppressed": not clip_requested,
                     "event_count": batch_candidate.get("event_count", 1),
                     "event_ids": batch_candidate.get("event_ids", []),
                     "saved_during_shutdown": True,
@@ -2697,7 +2779,8 @@ def run_observer(config_path: Path, password: str, auto_save: bool) -> int:
         write_jsonl(run_dir / "session.jsonl", {
             "ended_at": utc_now(),
             "stop_reason": stop_reason,
-            "auto_save": auto_save,
+            "auto_save": auto_save and not benchmark_mode,
+            "benchmark_mode": benchmark_mode,
             "recording_mode": recording_mode,
             "obs_source": source_name,
             "model": config["ollama"]["model"],
@@ -2725,7 +2808,12 @@ def main() -> int:
     mode.add_argument(
         "--observe-only",
         action="store_true",
-        help="Observar e registar candidatos sem pedir ao Aitum para guardar clips.",
+        help="Só OCR e registo de texto; não executa análise Qwen nem clips.",
+    )
+    mode.add_argument(
+        "--benchmark",
+        action="store_true",
+        help="Executa OCR, Qwen e sequências V6 sem iniciar/alterar Aitum nem pedir clips.",
     )
     args = parser.parse_args()
     try:
@@ -2744,15 +2832,21 @@ def main() -> int:
         if args.command == "doctor":
             return doctor(args.config.expanduser(), password)
         if args.command == "run":
-            auto_save = auto_save_enabled(args.observe_only)
-            if auto_save:
+            benchmark_mode = bool(args.benchmark)
+            auto_save = True if benchmark_mode else auto_save_enabled(args.observe_only)
+            if benchmark_mode:
+                print("\n[BENCHMARK] OCR + Qwen + sequências V6 ativos; todas as ações Aitum estão bloqueadas.")
+            elif auto_save:
                 print(
                     "\n[AUTO-SAVE] Gravação automática ativa: os eventos aprovados "
                     "serão enviados ao Backtrack do Aitum."
                 )
             else:
-                print("\n[OBSERVAÇÃO] Modo sem gravação automática.")
-            return run_observer(args.config.expanduser(), password, auto_save)
+                print("\n[OBSERVAÇÃO] Só OCR; análise Qwen e gravação automática desativadas.")
+            return run_observer(
+                args.config.expanduser(), password, auto_save,
+                benchmark_mode=benchmark_mode,
+            )
     except Exception as exc:
         print(f"ERRO: {exc}", file=sys.stderr)
         return 1
