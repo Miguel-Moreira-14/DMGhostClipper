@@ -355,6 +355,41 @@ def kill_signature_identity(signature: str) -> tuple[str | None, set[str]]:
     return (ordinal_match.group(1) if ordinal_match else None, victims)
 
 
+def set_candidate_kill_timestamp(
+    candidate: dict[str, Any],
+    current_text: str,
+    current_signals: list[str],
+    now: float,
+    run_started: float,
+    observed_at: str,
+    benchmark_mode: bool = False,
+    media_position_seconds: float | None = None,
+) -> bool:
+    """Anchor a candidate to its first confirmed kill signal, not an earlier down."""
+    if not set(current_signals).intersection(INDIVIDUAL_KILL_SIGNALS):
+        return False
+    if candidate.get("individual_kill_signature"):
+        return False
+    signature = individual_kill_signature(current_text)
+    if not signature:
+        return False
+
+    candidate["individual_kill_signature"] = signature
+    candidate["first_seen_monotonic"] = float(now)
+    candidate["observed_at"] = observed_at
+    candidate["elapsed_seconds"] = (
+        float(media_position_seconds)
+        if benchmark_mode and media_position_seconds is not None
+        else float(now) - float(run_started)
+    )
+    candidate["video_time_seconds"] = media_position_seconds
+    candidate["timing_source"] = (
+        "obs_media_cursor"
+        if benchmark_mode and media_position_seconds is not None
+        else "observer_monotonic"
+    )
+    return True
+
 def should_split_active_kill_candidate(
     active_candidate: dict[str, Any],
     current_text: str,
