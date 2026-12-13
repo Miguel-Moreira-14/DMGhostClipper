@@ -2493,7 +2493,7 @@ def run_observer(
 
         print(
             f"\nA observar a cada {interval:.2f}s. "
-            "A IA só é chamada quando o OCR encontra texto HUD relevante.\n",
+            "Só contadores ordinais de KILL iniciam eventos; banners são metadados.\n",
             flush=True,
         )
 
