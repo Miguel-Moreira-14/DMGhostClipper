@@ -105,8 +105,9 @@ Regras obrigatórias:
 - Inspeciona as imagens; o texto OCR é uma pista e pode estar errado.
 - Não inventes texto, mortes, vítimas, nomes, contadores ou acontecimentos.
 - ENEMY DOWN / ENEMY DOWNED significa apenas derrube, nunca eliminação confirmada; não aproves um clip apenas por um derrube.
-- Um cartão de kill do HUD na zona inferior central com a palavra "ELIMINATED" confirma a eliminação, mesmo sem HEADSHOT ou ENEMY DOWNED na mesma amostra. A palavra só conta quando está nesse cartão de kill, não em menus ou placares.
-- ENEMY KILLED, ELIMINATION e avisos ordinais de KILL são sinais de eliminações individuais. DOUBLE KILL, TRIPLE KILL, QUAD KILL e MULTI/PENTA KILL são modificadores/medalhas, nunca eliminações adicionais.
+- A única confirmação de eliminação individual é uma notificação ordinal do HUD: 1ST KILL, 2ND KILL, 3RD KILL, etc.
+- Texto genérico como ELIMINATED, ENEMY KILLED, HEADSHOT ou ENEMY DOWNED nunca confirma uma kill.
+- DOUBLE KILL, TRIPLE KILL, QUAD KILL, FURY KILL e MULTI/PENTA KILL são apenas modificadores/medalhas; nunca contam como eliminações individuais.
 - Texto de SCOREBOARD, MATCH STATUS, GULAG TIMER, CIRCLE TIMER, LEGEND, SQUAD PING, mapa, placar ou menu não é uma notificação de kill, mesmo que contenha ELIMINATED ou nomes de jogadores.
 - MOST WANTED COMPLETE, BOUNTY COMPLETE, CONTRACT COMPLETE, DAILY CHALLENGE e qualquer missão/desafio concluído nunca significam vitória da partida.
 - VICTORY só é válido quando a imagem mostra claramente o ecrã/indicação de vitória da partida Warzone.
@@ -2323,9 +2324,21 @@ def run_observer(
         test_ocr_image_processing(worker)
         print("[OCR] Teste de imagem em memória concluído.")
 
-        print("[OLLAMA] A verificar modelo local...")
-        model = probe_ollama(config["ollama"]["model"])
-        print(f"[OLLAMA] {model['model']} disponível com visão.")
+        if benchmark_mode:
+            model = {
+                "model": config["ollama"]["model"],
+                "version": None,
+                "capabilities": [],
+            }
+            print(
+                "[OLLAMA] Não é necessário no benchmark ordinal; as kills são "
+                "confirmadas pelo OCR, sem chamadas Qwen.",
+                flush=True,
+            )
+        else:
+            print("[OLLAMA] A verificar modelo local...")
+            model = probe_ollama(config["ollama"]["model"])
+            print(f"[OLLAMA] {model['model']} disponível com visão.")
 
         if benchmark_mode:
             try:
