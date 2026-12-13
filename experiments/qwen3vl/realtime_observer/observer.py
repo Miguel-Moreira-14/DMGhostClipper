@@ -48,6 +48,11 @@ DEFAULT_CONFIG_PATH = (
     / "config.json"
 )
 OLLAMA_URL = "http://127.0.0.1:11434"
+KILL_SEQUENCE_GAP_SECONDS = 10.0
+ORDINAL_KILL_PATTERN = re.compile(
+    r"\b(\d{1,3})\s*(?:ST|ND|RD|TH)\s*[:.,;|]?\s*KILL\b",
+    re.IGNORECASE,
+)
 
 EVENT_PATTERNS = {
     "enemy_killed": re.compile(r"\bENEMY\s+KILLED\b", re.IGNORECASE),
@@ -57,6 +62,7 @@ EVENT_PATTERNS = {
     "triple_kill": re.compile(r"\bTRIPLE\s+KILL\b", re.IGNORECASE),
     "quad_kill": re.compile(r"\bQUAD\s+KILL\b", re.IGNORECASE),
     "multi_kill": re.compile(r"\b(?:PENTA|MULTI)\s+KILL\b", re.IGNORECASE),
+    "fury_kill": re.compile(r"\bFURY\s+KILL\b", re.IGNORECASE),
     "squad_wipe": re.compile(r"\b(?:SQUAD|TEAM)\s+WIPE(?:D)?\b", re.IGNORECASE),
     "enemy_downed": re.compile(r"\bENEMY\s+DOWN(?:ED)?\b", re.IGNORECASE),
     "ordinal_kill": re.compile(r"\b\d{1,3}\s*(?:ST|ND|RD|TH)\s*[:.,;|]?\s*KILL\b", re.IGNORECASE),
@@ -307,7 +313,7 @@ def detect_hud_signals(
     text: str,
     ocr_word_boxes: list[dict[str, Any]] | None = None,
 ) -> list[str]:
-    """Detect explicit HUD signals, including a position-verified elimination card."""
+    """Detect HUD evidence; only ordinal kill notices can start a kill candidate."""
     if not isinstance(text, str) or not text.strip() or is_menu_or_map_screen(text):
         return []
     signals = [
@@ -318,71 +324,49 @@ def detect_hud_signals(
     return signals
 
 
+def should_collect_hud_candidate(
+    signals: list[str],
+    active_candidate: dict[str, Any] | None,
+) -> bool:
+    """Start an event only on an ordinal kill; collect metadata while it is active."""
+    return bool(signals) and (
+        active_candidate is not None or "ordinal_kill" in set(signals)
+    )
+
+
 def normalize_hud_text(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "")).strip().upper()
 
 
-
-
-INDIVIDUAL_KILL_SIGNALS = {
-    "enemy_killed", "elimination", "elimination_card",
-    "ordinal_kill", "one_shot_one_kill"
-}
+def ordinal_kill_number(text: str) -> int | None:
+    """Return the highest explicit ordinal kill counter found in one OCR sample."""
+    matches = list(ORDINAL_KILL_PATTERN.finditer(str(text or "")))
+    if not matches:
+        return None
+    return max(int(match.group(1)) for match in matches)
 
 
 def individual_kill_signature(text: str) -> str:
-    """Extract stable OCR identity for a kill toast, excluding volatile XP values."""
-    signatures: set[str] = set()
-    for line in str(text or "").splitlines():
-        normalized = normalize_hud_text(line)
-        if not normalized:
-            continue
-        ordinal = re.search(
-            r"\b\d{1,3}\s*(?:ST|ND|RD|TH)\s*[:.,;|]?\s*KILL\b",
-            normalized,
-        )
-        if ordinal:
-            signatures.add("ORDINAL:" + re.sub(r"\s+", "", ordinal.group(0)))
-        for match in re.finditer(
-            r"\b(ENEMY\s+KILLED|ELIMINATION)\b(?:\s*[:\-–]\s*([A-Z0-9_#.-][A-Z0-9_# .'-]{0,60}))?",
-            normalized,
-        ):
-            victim = (match.group(2) or "").strip(" -:|")
-            victim = re.sub(
-                r"\b(?:\+?\d[\d,]*\s*XP|HEADSHOT|LONGSHOT|POINT BLANK|ELIMINATION)\b.*$",
-                "",
-                victim,
-                flags=re.IGNORECASE,
-            ).strip(" -:|")
-            signatures.add(
-                "NOTICE:" + match.group(1).replace(" ", "_")
-                + (":" + victim if victim else "")
-            )
-        if re.search(r"\bELIMINATED\b", normalized):
-            signatures.add("NOTICE:ELIMINATED")
-        if "ONE SHOT" in normalized and "ONE KILL" in normalized:
-            signatures.add("NOTICE:ONE_SHOT_ONE_KILL")
-    return "|".join(sorted(signatures))
+    """Build event identity only from the ordinal kill counter."""
+    matches = list(ORDINAL_KILL_PATTERN.finditer(str(text or "")))
+    if not matches:
+        return ""
+    match = max(matches, key=lambda item: int(item.group(1)))
+    token = re.sub(r"\s+", "", match.group(0)).upper()
+    return "ORDINAL:" + token
 
 
 def kill_signature_identity(signature: str) -> tuple[str | None, set[str]]:
-    """Extract only strong identity fields; generic OCR wording is not an event identity."""
-    text = str(signature or "")
-    ordinal_match = re.search(
+    """Return the numeric ordinal identity; no victim or generic text is trusted."""
+    match = re.search(
         r"(?:^|\|)ORDINAL:(\d{1,3})(?:ST|ND|RD|TH)KILL(?=$|\|)",
-        text,
+        str(signature or ""),
         re.IGNORECASE,
     )
-    victims = {
-        re.sub(r"\s+", " ", match).strip().casefold()
-        for match in re.findall(
-            r"(?:^|\|)NOTICE:(?:ENEMY_KILLED|ELIMINATION):([^|]+)",
-            text,
-            re.IGNORECASE,
-        )
-        if match.strip()
-    }
-    return (ordinal_match.group(1) if ordinal_match else None, victims)
+    return (match.group(1) if match else None, set())
+
+
+INDIVIDUAL_KILL_SIGNALS = {"ordinal_kill"}
 
 
 def set_candidate_kill_timestamp(
@@ -405,6 +389,7 @@ def set_candidate_kill_timestamp(
         return False
 
     candidate["individual_kill_signature"] = signature
+    candidate["kill_ordinal"] = ordinal_kill_number(current_text)
     candidate["first_seen_monotonic"] = float(now)
     candidate["last_seen_monotonic"] = max(
         float(candidate.get("last_seen_monotonic", now)), float(now)
@@ -1297,69 +1282,34 @@ def persist_candidate_images(candidate: dict[str, Any], run_dir: Path) -> None:
 
 
 def has_confirmed_elimination_card(candidate: dict[str, Any]) -> bool:
-    """Require an ELIMINATED word box in the lower-centre kill card, never just a down."""
-    if not isinstance(candidate, dict):
-        return False
-    text = str(candidate.get("ocr_text", ""))
-    if is_menu_or_map_screen(text):
-        return False
-    signals = set(candidate.get("signals", []))
-    if not signals.intersection({"headshot", "enemy_downed", "elimination_card"}):
-        return False
-    return has_lower_centre_eliminated_box(candidate.get("ocr_word_boxes"))
+    """ELIMINATED cards are not kill confirmation under ordinal-only V6."""
+    return False
 
 
 def hud_trigger_result(candidate: dict[str, Any]) -> dict[str, Any] | None:
-    """Approve only strong, explicit HUD notifications; ambiguous text goes to Qwen."""
+    """Confirm an individual elimination only from an explicit ordinal HUD counter."""
+    if not isinstance(candidate, dict):
+        return None
     text = str(candidate.get("ocr_text", ""))
     if is_menu_or_map_screen(text):
         return None
-    if has_confirmed_elimination_card(candidate):
-        return {
-            "decision": "save_clip",
-            "category": "elimination",
-            "event_summary": "Cartão inferior do HUD confirma uma eliminação.",
-            "visible_evidence": ["ELIMINATED no cartão de kill inferior central"],
-            "uncertainty": (
-                "Confirmação textual localizada na zona inferior central do HUD; "
-                "ENEMY DOWNED isolado continua a não contar como eliminação."
-            ),
-        }
-    signals = set(candidate.get("signals", []))
-    priorities = [
-        ("victory", "victory", r"\bVICTORY\b|\bWARZONE\s+WIN\b"),
-        ("squad_wipe", "squad_wipe", r"\b(?:SQUAD|TEAM)\s+WIPE(?:D)?\b"),
-        # Individual kill notices take precedence over multi-kill banners.
-        ("enemy_killed", "elimination", r"\bENEMY\s+KILLED\b"),
-        ("ordinal_kill", "elimination", r"\b\d{1,3}\s*(?:ST|ND|RD|TH)\s*[:.,;|]?\s*KILL\b"),
-        ("one_shot_one_kill", "elimination", r"\bONE\s+SHOT\s*[,;:]?\s*ONE\s+KILL\b"),
-        ("elimination", "elimination", r"\bELIMINATION\b"),
-        ("quad_kill", "quad_kill", r"\bQUAD\s+KILL\b"),
-        ("triple_kill", "triple_kill", r"\bTRIPLE\s+KILL\b"),
-        ("double_kill", "double_kill", r"\bDOUBLE\s+KILL\b"),
-        ("multi_kill", "multi_kill", r"\b(?:PENTA|MULTI)\s+KILL\b"),
-    ]
-    match = next(
-        ((signal, category, pattern) for signal, category, pattern in priorities if signal in signals),
-        None,
-    )
-    if match is None:
+    if "ordinal_kill" not in set(candidate.get("signals", [])):
         return None
-    signal, category, pattern = match
+    ordinal = ordinal_kill_number(text)
+    if ordinal is None:
+        return None
     evidence = [
         line.strip() for line in text.splitlines()
-        if re.search(pattern, line, re.IGNORECASE)
+        if ORDINAL_KILL_PATTERN.search(line)
     ]
-    if not evidence:
-        evidence = [signal.replace("_", " ").upper()]
     return {
         "decision": "save_clip",
-        "category": category,
-        "event_summary": f"O HUD indicou {category.replace('_', ' ').upper()}. Clip recomendado.",
-        "visible_evidence": evidence[:6],
+        "category": "elimination",
+        "event_summary": f"Contador ordinal do HUD confirmou a eliminação número {ordinal}.",
+        "visible_evidence": evidence[:6] or [f"{ordinal}TH KILL"],
         "uncertainty": (
-            "Sinal textual explícito fora do ecrã de mapa/placar; "
-            "não foi necessária validação visual pelo Qwen."
+            "Kill confirmada exclusivamente pelo contador ordinal do HUD; "
+            "down, headshot, eliminated e banners multi-kill não contam como eliminações."
         ),
     }
 
@@ -1374,81 +1324,51 @@ def finalize_candidate(
     auto_save: bool,
 ) -> None:
     signals = set(candidate.get("signals", []))
-    confirmed_signals = {
-        "enemy_killed", "elimination", "elimination_card", "ordinal_kill",
-        "one_shot_one_kill", "double_kill", "triple_kill", "quad_kill", "multi_kill",
-        "squad_wipe", "victory"
-    }
     if (
-        "enemy_downed" in signals
-        and not signals.intersection(confirmed_signals)
-        and not has_confirmed_elimination_card(candidate)
+        "ordinal_kill" not in signals
+        or ordinal_kill_number(candidate.get("ocr_text", "")) is None
     ):
         candidate["decision_source"] = "rule_unconfirmed"
-        downed_result = {
+        category = "enemy_downed" if "enemy_downed" in signals else "unknown"
+        ignored_result = {
             "decision": "ignore",
-            "category": "enemy_downed",
-            "event_summary": "Derrube detetado; não foi encontrada confirmação de eliminação. Não foi enviado clip.",
-            "visible_evidence": ["ENEMY DOWN/DOWNED"],
-            "uncertainty": "Um derrube isolado não gera gravação automática para evitar clips redundantes.",
+            "category": category,
+            "event_summary": "Sinal sem contador ordinal de kill; não foi criada eliminação nem clip.",
+            "visible_evidence": sorted(signals)[:6],
+            "uncertainty": "Só 1ST KILL, 2ND KILL, 3RD KILL, etc. confirmam eliminações.",
         }
         emit_dashboard("DASHBOARD_EVENT", {
-            "event_id": candidate["event_id"], "category": "enemy_downed",
-            "decision": "ignore", "summary": downed_result["event_summary"],
-            "signals": candidate.get("signals", []), "source": "REGRA",
+            "event_id": candidate["event_id"],
+            "category": category,
+            "decision": "ignore",
+            "summary": ignored_result["event_summary"],
+            "signals": candidate.get("signals", []),
+            "source": "REGRA",
             "observed_at": candidate.get("observed_at"),
         })
-        log_candidate_result(run_dir, candidate, downed_result, None, auto_save)
-        print(f"[IGNORADO] {candidate['event_id']} | derrube sem eliminação confirmada", flush=True)
+        log_candidate_result(run_dir, candidate, ignored_result, None, auto_save)
         return
 
     hud_result = hud_trigger_result(candidate)
-    if hud_result is not None:
-        candidate["decision_source"] = "hud_ocr"
-        completed: Future[dict[str, Any]] = Future()
-        completed.set_result(hud_result)
-        pending.append((completed, candidate))
-        print(
-            f"[HUD] {candidate['event_id']} | {hud_result['category']} | "
-            "sinal explícito reconhecido; clip recomendado sem revisão Qwen",
-            flush=True,
-        )
+    if hud_result is None:
+        candidate["decision_source"] = "rule_unconfirmed"
+        ignored_result = {
+            "decision": "ignore",
+            "category": "unknown",
+            "event_summary": "O contador ordinal não passou a validação; nenhum clip foi criado.",
+            "visible_evidence": list(candidate.get("signals", []))[:6],
+            "uncertainty": "A validação ordinal é obrigatória e não tem fallback para Qwen.",
+        }
+        log_candidate_result(run_dir, candidate, ignored_result, None, auto_save)
         return
 
-    candidate["decision_source"] = "qwen"
-    # Never queue more than one live Qwen request while the game is running.
-    max_pending = 1
-    if len(pending) >= max_pending:
-        candidate["queue_error"] = "Fila Qwen cheia; candidato não analisado para evitar acumular atrasos."
-        print(f"[IGNORADO] {candidate['event_id']} | fila Qwen cheia", flush=True)
-        emit_dashboard("DASHBOARD_EVENT", {
-            "event_id": candidate["event_id"],
-            "category": "unknown",
-            "decision": "uncertain",
-            "summary": "Candidato detetado, mas não classificado: a fila de análise Qwen estava ocupada.",
-            "signals": candidate.get("signals", []),
-            "source": "SISTEMA",
-            "observed_at": candidate.get("observed_at"),
-        })
-        write_jsonl(run_dir / "events.jsonl", {
-            "event_id": candidate["event_id"],
-            "observed_at": candidate["observed_at"],
-            "ocr_text": candidate["ocr_text"],
-            "ocr_signals": candidate["signals"],
-            "decision": "uncertain",
-            "qwen_error": candidate["queue_error"],
-            "clip_saved": False,
-            "visual_confirmation": False,
-            "kill_confirmed": False,
-            "auto_save_enabled": False,
-        })
-        return
-    images = candidate["images"][-3:]
-    future = executor.submit(qwen_review, config, images, candidate["ocr_text"])
-    pending.append((future, candidate))
+    candidate["decision_source"] = "hud_ocr"
+    completed: Future[dict[str, Any]] = Future()
+    completed.set_result(hud_result)
+    pending.append((completed, candidate))
     print(
-        f"[CANDIDATO] {candidate['event_id']} | "
-        f"{', '.join(candidate['signals'])} | Qwen a analisar",
+        f"[HUD] {candidate['event_id']} | {hud_result['category']} | "
+        "contador ordinal reconhecido; Qwen não é usado para confirmar kills",
         flush=True,
     )
 
@@ -1953,7 +1873,7 @@ def run_observer(
     active_match_recording: dict[str, Any] | None = None
     pending: list[tuple[Future[dict[str, Any]], dict[str, Any]]] = []
     scheduled_save: dict[str, Any] | None = None
-    kill_sequence_tracker = KillSequenceTracker(gap_seconds=5.0)
+    kill_sequence_tracker = KillSequenceTracker(gap_seconds=KILL_SEQUENCE_GAP_SECONDS)
     mode_generation = 0
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="qwen-review")
     frame_history: deque[bytes] = deque(maxlen=3)
@@ -1981,9 +1901,7 @@ def run_observer(
     ) -> None:
         """Route confirmed individual kills into sequences; other highlights stay separate."""
         nonlocal scheduled_save
-        individual_kill = (
-            is_individual_elimination(result) or has_individual_kill_signal(candidate)
-        )
+        individual_kill = has_individual_kill_signal(candidate)
         if individual_kill:
             kill_result = result if is_individual_elimination(result) else {
                 **result, "category": "elimination"
@@ -1997,7 +1915,9 @@ def run_observer(
 
             # A Double/Triple Kill banner may coexist with an individual kill toast
             # in the same OCR sample. Keep it as a modifier, never as another kill.
-            for modifier_category in ("double_kill", "triple_kill", "quad_kill", "multi_kill"):
+            for modifier_category in (
+                "double_kill", "triple_kill", "quad_kill", "fury_kill", "multi_kill"
+            ):
                 if modifier_category in set(candidate.get("signals", [])):
                     kill_sequence_tracker.add_modifier(
                         candidate, {"category": modifier_category,
@@ -2012,7 +1932,7 @@ def run_observer(
                     0.0,
                     (kill_sequence_tracker.due_at or time.monotonic()) - time.monotonic(),
                 ),
-                "quiet_seconds": 5.0,
+                "quiet_seconds": KILL_SEQUENCE_GAP_SECONDS,
             })
             print(
                 f"[ELIMINAÇÃO] {candidate['event_id']} | "
@@ -2674,8 +2594,8 @@ def run_observer(
                     finish_detected_match(transition.signal)
 
             group_gap = float(config["analysis"]["candidate_group_gap_seconds"])
-            if signals:
-                # A changed victim/ordinal is a new kill event even when the
+            if should_collect_hud_candidate(signals, active_candidate):
+                # A changed ordinal is a new kill event even when the
                 # previous toast has not yet reached the generic 2.5s quiet gap.
                 if (
                     active_candidate is not None
@@ -2738,6 +2658,7 @@ def run_observer(
                         "last_seen_monotonic": now,
                         "signals": list(signals),
                         "individual_kill_signature": individual_kill_signature(ocr_text),
+                        "kill_ordinal": ordinal_kill_number(ocr_text),
                         "ocr_text": ocr_text,
                         "ocr_word_boxes": ocr_word_boxes,
                         "images": list(frame_history),
@@ -2807,7 +2728,9 @@ def run_observer(
                             "decision": qwen_result.get("decision", "uncertain"),
                             "summary": qwen_result.get("event_summary", ""),
                             "signals": candidate.get("signals", []),
-                            "source": "QWEN",
+                            "source": (
+                                "HUD OCR" if candidate.get("decision_source") == "hud_ocr" else "QWEN"
+                            ),
                             "observed_at": candidate.get("observed_at"),
                         })
                     if (
@@ -3105,7 +3028,7 @@ def main() -> int:
     mode.add_argument(
         "--benchmark",
         action="store_true",
-        help="Executa OCR, Qwen e sequências V6 sem iniciar/alterar Aitum nem pedir clips.",
+        help="Executa OCR ordinal e sequências V6 sem iniciar/alterar Aitum nem pedir clips.",
     )
     args = parser.parse_args()
     try:
@@ -3127,7 +3050,7 @@ def main() -> int:
             benchmark_mode = bool(args.benchmark)
             auto_save = True if benchmark_mode else auto_save_enabled(args.observe_only)
             if benchmark_mode:
-                print("\n[BENCHMARK] OCR + Qwen + sequências V6 ativos; todas as ações Aitum estão bloqueadas.")
+                print("\n[BENCHMARK] OCR ordinal + sequências V6 ativos; Qwen e todas as ações Aitum estão bloqueados.")
             elif auto_save:
                 print(
                     "\n[AUTO-SAVE] Gravação automática ativa: os eventos aprovados "
