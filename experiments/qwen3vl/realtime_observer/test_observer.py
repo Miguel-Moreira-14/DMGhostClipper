@@ -20,6 +20,8 @@ from observer import (
     auto_save_enabled,
     queue_clip_batch,
     clip_batch_is_ready,
+    should_collect_hud_candidate,
+    ordinal_kill_number,
     finalize_candidate,
     capture_ocr,
     validate_obs_source,
@@ -306,15 +308,13 @@ class RealtimeObserverTests(unittest.TestCase):
             )
         )
 
-    def test_different_victim_names_split_kill_candidates(self):
+    def test_different_ordinal_numbers_split_kill_candidates(self):
         active = {
-            "signals": ["enemy_killed"],
-            "individual_kill_signature": individual_kill_signature("ENEMY KILLED: PlayerA"),
+            "signals": ["ordinal_kill"],
+            "individual_kill_signature": "ORDINAL:1STKILL",
         }
         self.assertTrue(
-            should_split_active_kill_candidate(
-                active, "ENEMY KILLED: PlayerB", ["enemy_killed"]
-            )
+            should_split_active_kill_candidate(active, "2ND KILL", ["ordinal_kill"])
         )
 
     def test_downed_candidate_timestamp_moves_to_first_confirmed_kill(self):
@@ -374,30 +374,29 @@ class RealtimeObserverTests(unittest.TestCase):
         self.assertEqual(candidate["first_seen_monotonic"], 20.0)
         self.assertEqual(candidate["elapsed_seconds"], 15.0)
 
-    def test_same_kill_notice_with_changing_xp_does_not_split(self):
-        first = individual_kill_signature("ENEMY KILLED: PlayerA +100 XP")
-        repeated = individual_kill_signature("ENEMY KILLED: PlayerA +150 XP")
+    def test_same_ordinal_with_changing_xp_does_not_split(self):
+        first = individual_kill_signature("4TH KILL +100 XP")
+        repeated = individual_kill_signature("4TH KILL +150 XP")
         self.assertEqual(first, repeated)
         active = {
-            "signals": ["enemy_killed"],
+            "signals": ["ordinal_kill"],
             "individual_kill_signature": first,
         }
         self.assertFalse(
             should_split_active_kill_candidate(
-                active, "ENEMY KILLED: PlayerA +150 XP", ["enemy_killed"]
+                active, "4TH KILL +150 XP", ["ordinal_kill"]
             )
         )
 
-    def test_banner_alone_does_not_create_a_second_individual_kill(self):
+    def test_banner_alone_does_not_split_or_create_an_individual_kill(self):
         active = {
-            "signals": ["enemy_killed"],
-            "individual_kill_signature": "NOTICE:ENEMY_KILLED:PLAYERA",
+            "signals": ["ordinal_kill"],
+            "individual_kill_signature": "ORDINAL:1STKILL",
         }
         self.assertFalse(
-            should_split_active_kill_candidate(
-                active, "DOUBLE KILL", ["double_kill"]
-            )
+            should_split_active_kill_candidate(active, "DOUBLE KILL", ["double_kill"])
         )
+        self.assertFalse(should_collect_hud_candidate(["double_kill"], None))
 
     def test_auto_save_is_default_and_observe_only_is_explicit_opt_out(self):
         self.assertTrue(auto_save_enabled(observe_only=False))
@@ -628,20 +627,24 @@ class RealtimeObserverTests(unittest.TestCase):
             "signals": ["elimination"], "ocr_text": text,
         }))
 
-    def test_eliminated_alone_is_not_treated_as_an_elimination_toast(self):
+    def test_generic_elimination_text_is_not_a_kill_candidate(self):
         self.assertNotIn("elimination", detect_hud_signals("SQUAD Eliminated"))
-        self.assertIn("elimination", detect_hud_signals("ELIMINATION"))
+        signals = detect_hud_signals("ELIMINATION")
+        self.assertIn("elimination", signals)
+        self.assertFalse(should_collect_hud_candidate(signals, None))
+        self.assertIsNone(hud_trigger_result({"signals": signals, "ocr_text": "ELIMINATION"}))
 
-    def test_explicit_multikill_hud_signal_directly_recommends_clip(self):
+    def test_multikill_banner_alone_never_confirms_or_starts_a_kill(self):
         result = hud_trigger_result({
             "signals": ["double_kill"],
             "ocr_text": "DOUBLE KILL",
         })
-        self.assertIsNotNone(result)
-        self.assertEqual(result["decision"], "save_clip")
-        self.assertEqual(result["category"], "double_kill")
+        self.assertIsNone(result)
+        self.assertFalse(should_collect_hud_candidate(["double_kill"], None))
+        self.assertFalse(should_collect_hud_candidate(["triple_kill"], None))
+        self.assertFalse(should_collect_hud_candidate(["fury_kill"], None))
 
-    def test_ordinal_kill_counter_directly_recommends_elimination_clip(self):
+    def test_ordinal_kill_counter_is_the_only_individual_kill_confirmation(self):
         signals = detect_hud_signals("470 XP ENEMY DOWNED 4TH KILL")
         self.assertIn("ordinal_kill", signals)
         self.assertIn("enemy_downed", signals)
@@ -652,6 +655,8 @@ class RealtimeObserverTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result["decision"], "save_clip")
         self.assertEqual(result["category"], "elimination")
+        self.assertEqual(ordinal_kill_number("470 XP ENEMY DOWNED 4TH KILL"), 4)
+        self.assertTrue(should_collect_hud_candidate(signals, None))
 
     def test_tenth_and_spaced_ordinal_kill_are_detected(self):
         for text in ("10TH KILL", "10 TH KILL", "1ST: KILL"):
@@ -662,23 +667,23 @@ class RealtimeObserverTests(unittest.TestCase):
                 self.assertIsNotNone(result)
                 self.assertEqual(result["category"], "elimination")
 
-    def test_one_shot_one_kill_is_a_confirmed_live_hud_signal(self):
+    def test_one_shot_one_kill_is_not_a_kill_without_an_ordinal_counter(self):
         signals = detect_hud_signals("ONE SHOT, ONE KILL")
         self.assertIn("one_shot_one_kill", signals)
-        result = hud_trigger_result({
+        self.assertIsNone(hud_trigger_result({
             "signals": signals,
             "ocr_text": "ONE SHOT, ONE KILL",
-        })
-        self.assertIsNotNone(result)
-        self.assertEqual(result["category"], "elimination")
+        }))
+        self.assertFalse(should_collect_hud_candidate(signals, None))
 
-    def test_headshot_without_explicit_event_still_uses_qwen(self):
+    def test_headshot_without_ordinal_does_not_start_candidate_or_use_qwen(self):
         self.assertIsNone(hud_trigger_result({
             "signals": ["headshot"],
             "ocr_text": "HEADSHOT",
         }))
+        self.assertFalse(should_collect_hud_candidate(["headshot"], None))
 
-    def test_lower_centre_eliminated_box_confirms_kill_without_headshot(self):
+    def test_lower_centre_eliminated_box_is_metadata_not_kill_confirmation(self):
         text = "ELIMINATED"
         boxes = [{
             "text": "ELIMINATED",
@@ -687,14 +692,13 @@ class RealtimeObserverTests(unittest.TestCase):
         }]
         signals = detect_hud_signals(text, boxes)
         self.assertIn("elimination_card", signals)
-        result = hud_trigger_result({
-            "signals": signals,
-            "ocr_text": text,
-            "ocr_word_boxes": boxes,
-        })
-        self.assertIsNotNone(result)
-        self.assertEqual(result["decision"], "save_clip")
-        self.assertEqual(result["category"], "elimination")
+        self.assertFalse(has_confirmed_elimination_card({
+            "signals": signals, "ocr_text": text, "ocr_word_boxes": boxes,
+        }))
+        self.assertIsNone(hud_trigger_result({
+            "signals": signals, "ocr_text": text, "ocr_word_boxes": boxes,
+        }))
+        self.assertFalse(should_collect_hud_candidate(signals, None))
 
     def test_lower_centre_eliminated_box_is_suppressed_on_scoreboard(self):
         text = "MATCH STATUS SCOREBOARD GULAG TIMER CIRCLE TIMER ELIMINATED"
@@ -710,7 +714,7 @@ class RealtimeObserverTests(unittest.TestCase):
             "ocr_word_boxes": boxes,
         }))
 
-    def test_downed_candidate_timestamp_moves_to_lower_centre_eliminated_card(self):
+    def test_lower_centre_eliminated_card_does_not_reanchor_a_candidate(self):
         candidate = {
             "individual_kill_signature": "",
             "first_seen_monotonic": 10.0,
@@ -730,14 +734,13 @@ class RealtimeObserverTests(unittest.TestCase):
             benchmark_mode=True,
             media_position_seconds=420.569,
         )
-        self.assertTrue(changed)
-        self.assertEqual(candidate["first_seen_monotonic"], 20.0)
-        self.assertEqual(candidate["elapsed_seconds"], 420.569)
-        self.assertEqual(candidate["video_time_seconds"], 420.569)
-        self.assertEqual(candidate["timing_source"], "obs_media_cursor")
-        self.assertEqual(candidate["individual_kill_signature"], "NOTICE:ELIMINATED")
+        self.assertFalse(changed)
+        self.assertEqual(candidate["first_seen_monotonic"], 10.0)
+        self.assertEqual(candidate["elapsed_seconds"], 5.0)
+        self.assertIsNone(candidate["video_time_seconds"])
+        self.assertEqual(candidate["individual_kill_signature"], "")
 
-    def test_finalization_routes_lower_centre_eliminated_card_without_qwen(self):
+    def test_finalization_rejects_lower_centre_eliminated_card_without_ordinal(self):
         import tempfile
         from concurrent.futures import ThreadPoolExecutor
         from pathlib import Path
@@ -759,11 +762,10 @@ class RealtimeObserverTests(unittest.TestCase):
             finalize_candidate(
                 candidate, executor, default_config(), pending, 1, Path(folder), False
             )
-        self.assertEqual(candidate["decision_source"], "hud_ocr")
-        self.assertEqual(len(pending), 1)
-        self.assertEqual(pending[0][0].result()["category"], "elimination")
+        self.assertEqual(candidate["decision_source"], "rule_unconfirmed")
+        self.assertEqual(pending, [])
 
-    def test_lower_centre_eliminated_kill_card_confirms_elimination(self):
+    def test_lower_centre_eliminated_kill_card_is_not_kill_confirmation(self):
         candidate = {
             "signals": ["enemy_downed", "headshot"],
             "ocr_text": "ENEMY DOWNED PlayerA\nHEADSHOT\nELIMINATED: PlayerA",
@@ -773,11 +775,8 @@ class RealtimeObserverTests(unittest.TestCase):
                 "y_norm": 0.7911,
             }],
         }
-        self.assertTrue(has_confirmed_elimination_card(candidate))
-        result = hud_trigger_result(candidate)
-        self.assertIsNotNone(result)
-        self.assertEqual(result["decision"], "save_clip")
-        self.assertEqual(result["category"], "elimination")
+        self.assertFalse(has_confirmed_elimination_card(candidate))
+        self.assertIsNone(hud_trigger_result(candidate))
 
     def test_eliminated_word_outside_lower_centre_does_not_confirm(self):
         candidate = {
@@ -805,7 +804,7 @@ class RealtimeObserverTests(unittest.TestCase):
         self.assertFalse(has_confirmed_elimination_card(candidate))
         self.assertIsNone(hud_trigger_result(candidate))
 
-    def test_finalization_routes_kill_card_even_when_enemy_downed_is_also_present(self):
+    def test_finalization_requires_ordinal_even_when_headshot_and_eliminated_are_present(self):
         import tempfile
         from concurrent.futures import ThreadPoolExecutor
         from pathlib import Path
@@ -827,9 +826,8 @@ class RealtimeObserverTests(unittest.TestCase):
             finalize_candidate(
                 candidate, executor, default_config(), pending, 1, Path(folder), False
             )
-        self.assertEqual(candidate["decision_source"], "hud_ocr")
-        self.assertEqual(len(pending), 1)
-        self.assertEqual(pending[0][0].result()["category"], "elimination")
+        self.assertEqual(candidate["decision_source"], "rule_unconfirmed")
+        self.assertEqual(pending, [])
 
     def test_qwen_image_preparation_sends_one_resized_frame(self):
         import base64
@@ -1032,8 +1030,13 @@ class RealtimeObserverTests(unittest.TestCase):
         self.assertEqual(result[0]["x_norm"], 0.5)
         self.assertEqual(result[0]["y_norm"], 0.25)
 
-    def test_enemy_killed_is_detected(self):
-        self.assertIn("enemy_killed", detect_hud_signals("50 XP | ENEMY KILLED"))
+    def test_enemy_killed_text_is_metadata_not_kill_confirmation(self):
+        signals = detect_hud_signals("50 XP | ENEMY KILLED")
+        self.assertIn("enemy_killed", signals)
+        self.assertFalse(should_collect_hud_candidate(signals, None))
+        self.assertIsNone(hud_trigger_result({
+            "signals": signals, "ocr_text": "50 XP | ENEMY KILLED",
+        }))
 
     def test_short_enemy_down_is_downed_not_killed(self):
         signals = detect_hud_signals("50 XP | ENEMY DOWN")
