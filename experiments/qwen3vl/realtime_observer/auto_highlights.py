@@ -23,8 +23,10 @@ MODEL = "qwen3-vl:4b-instruct"
 DEFAULT_BEFORE_SECONDS = 6.0
 DEFAULT_AFTER_SECONDS = 4.0
 TW_GAME, TH_GAME = 544, 484
+TW_OVERLAY, TH_OVERLAY = 500, 484
 TW_FULL, TH_FULL = 432, 768
 OCR_GAME_W, OCR_GAME_H = 1080, 960
+OCR_OVERLAY_W, OCR_OVERLAY_H = 990, 960
 OCR_FULL_W, OCR_FULL_H = 1080, 1920
 LABEL = 36
 COLS, ROWS = 2, 2
@@ -285,6 +287,8 @@ def detected_kill_count(text: str) -> int | None:
 def frame_dimensions(gameplay_region: str) -> tuple[int, int]:
     if gameplay_region == "bottom-half":
         return TW_GAME, TH_GAME
+    if gameplay_region == "dmg-vertical-overlay":
+        return TW_OVERLAY, TH_OVERLAY
     if gameplay_region == "full":
         return TW_FULL, TH_FULL
     raise ValueError(f"Região de jogo inválida: {gameplay_region}")
@@ -293,6 +297,8 @@ def frame_dimensions(gameplay_region: str) -> tuple[int, int]:
 def ocr_frame_dimensions(gameplay_region: str) -> tuple[int, int]:
     if gameplay_region == "bottom-half":
         return OCR_GAME_W, OCR_GAME_H
+    if gameplay_region == "dmg-vertical-overlay":
+        return OCR_OVERLAY_W, OCR_OVERLAY_H
     if gameplay_region == "full":
         return OCR_FULL_W, OCR_FULL_H
     raise ValueError(f"Região de jogo inválida: {gameplay_region}")
@@ -303,6 +309,10 @@ def build_video_filter(interval: float, gameplay_region: str) -> str:
     filters = [f"fps={1 / interval:.8f}"]
     if gameplay_region == "bottom-half":
         filters.append("crop=iw:ih/2:0:ih/2")
+    elif gameplay_region == "dmg-vertical-overlay":
+        # DMGhostPT 9:16 Aitum composition: isolate the framed gameplay
+        # viewport and exclude the upper webcam/logo panel and outer artwork.
+        filters.append("crop=trunc(iw*0.91/2)*2:trunc(ih*0.495/2)*2:trunc(iw*0.045/2)*2:trunc(ih*0.398/2)*2")
     filters.extend([
         f"scale={width}:{height}:force_original_aspect_ratio=decrease",
         f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black",
@@ -1007,8 +1017,8 @@ def main() -> int:
                         help="Intervalo de análise Windows OCR (segundos).")
     parser.add_argument("--qwen-every-seconds", type=float, default=2.0,
                         help="Envia ao Qwen uma amostra a cada N segundos.")
-    parser.add_argument("--gameplay-region", choices=("bottom-half", "full"), default="bottom-half",
-                        help="Usa a metade inferior (gameplay) ou o fotograma completo.")
+    parser.add_argument("--gameplay-region", choices=("bottom-half", "dmg-vertical-overlay", "full"), default="bottom-half",
+                        help="Região a analisar: metade inferior, viewport do overlay DMGhostPT 9:16 ou fotograma completo.")
     parser.add_argument("--before", type=float, default=DEFAULT_BEFORE_SECONDS)
     parser.add_argument("--after", type=float, default=DEFAULT_AFTER_SECONDS,
                         help="Segundos adicionais depois do último evento (predefinição: 4).")
