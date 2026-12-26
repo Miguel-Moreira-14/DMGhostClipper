@@ -2806,7 +2806,12 @@ class ObserverDashboard:
             (
                 "Credencial guardada no Windows. A iniciar Observer..."
                 if payload.get("credential_saved")
-                else "A iniciar Observer..."
+                else (
+                    f"Não foi possível guardar a credencial: {payload.get('credential_error')}. "
+                    "A iniciar Observer..."
+                    if payload.get("credential_error")
+                    else "A iniciar Observer..."
+                )
             ),
             GREEN,
         )
