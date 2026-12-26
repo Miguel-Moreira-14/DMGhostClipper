@@ -495,12 +495,31 @@ def compact_retry_schema() -> dict[str, Any]:
     return schema
 
 
-def ask_qwen(model: str, sheet: Path, frames: list[Frame], timeout: int) -> dict[str, Any]:
+def ask_qwen(
+    model: str, sheet: Path, frames: list[Frame], timeout: int,
+    single_frame: bool = False,
+) -> dict[str, Any]:
     mapping = "\n".join(
         f"{f.id} = {f.seconds:.3f}s | OCR local: {' '.join(f.ocr_text.split())[:180] or '(sem texto)'}"
         for f in frames
     )
-    prompt = PROMPT + "\n\nMAPA E OCR LOCAL:\n" + mapping
+    if single_frame:
+        prompt = (
+            "És um analista de HUD de Call of Duty Warzone. A imagem contém um único "
+            "fotograma de gameplay, sem montagem. Inspecciona a imagem inteira e verifica "
+            "se existe uma medalha/notificação HUD explícita de ELIMINATION, DOUBLE KILL, "
+            "TRIPLE KILL ou SQUAD WIPE. O texto OCR é uma pista para localizar a notificação, "
+            "mas confirma visualmente que o texto está numa medalha/notificação do jogo e "
+            "não num menu, scoreboard ou legenda. Uma medalha HUD real é válida mesmo durante "
+            "a contagem decrescente ou preparação, antes do início oficial da partida. "
+            "Se a notificação estiver visível, devolve este frame_id exacto, a categoria "
+            "correspondente e score 4 (5 para TRIPLE KILL ou SQUAD WIPE), descrevendo "
+            "brevemente a evidência. Se não estiver visível, devolve lista vazia. "
+            "Responde apenas com o JSON exigido."
+        )
+    else:
+        prompt = PROMPT
+    prompt += "\n\nMAPA E OCR LOCAL:\n" + mapping
     image_b64 = base64.b64encode(sheet.read_bytes()).decode("ascii")
     attempts = [
         (SCHEMA, prompt, 600),
@@ -915,6 +934,7 @@ def analyze(
                 frame for frame in frames
                 if not is_menu_or_map_screen(frame.ocr_text)
             ]
+            ocr_anchor_frames = []
             if anchor:
                 # Preserve timestamp-aligned Backtrack sampling.
                 qwen_frames = frames
@@ -975,6 +995,30 @@ def analyze(
                 else:
                     print(f"  Qwen {n}/{len(sheets)}: {len(found)} candidato(s)", flush=True)
                 sheet_reports.append(sheet_report)
+            # Re-check OCR-confirmed HUD moments using the original gameplay
+            # frame at full crop resolution, not a 2x2 contact-sheet thumbnail.
+            anchor_reports = []
+            for frame in ocr_anchor_frames:
+                try:
+                    data = ask_qwen(model, frame.path, [frame], timeout, single_frame=True)
+                    found = validate(
+                        data, [frame], source, metadata["duration"], before, after,
+                        minimum, bool(metadata["audio"]),
+                    )
+                    picks.extend(found)
+                    anchor_reports.append({
+                        "frame_id": frame.id, "time_seconds": frame.seconds,
+                        "response": data, "accepted": [p.frame_id for p in found],
+                    })
+                    print(
+                        f"  Qwen HUD {frame.id} ({frame.seconds:.1f}s): "
+                        f"{len(found)} candidato(s)", flush=True,
+                    )
+                except Exception as exc:
+                    anchor_reports.append({
+                        "frame_id": frame.id, "time_seconds": frame.seconds,
+                        "error": f"{type(exc).__name__}: {str(exc)[:500]}",
+                    })
             final_stat = source.stat()
             if (final_stat.st_size, final_stat.st_mtime_ns) != signature:
                 raise RuntimeError(f"O ficheiro mudou durante a análise; ignorado: {source.name}")
@@ -997,6 +1041,7 @@ def analyze(
                 "ocr_samples": ocr_samples,
                 "ocr_detections": detections,
                 "sheets": sheet_reports,
+                "ocr_anchor_checks": anchor_reports,
                 "merged_candidates": [serialize(p) for p in picks],
             })
     finally:
