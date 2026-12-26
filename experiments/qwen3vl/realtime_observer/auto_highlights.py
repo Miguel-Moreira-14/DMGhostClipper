@@ -328,6 +328,23 @@ def select_qwen_frames(frames: list[Frame], interval: float, qwen_every: float) 
     return frames[::step]
 
 
+def select_ocr_anchor_frames(
+    frames: list[Frame], detections: list[dict[str, Any]], count: int = 4,
+) -> list[Frame]:
+    """Prioritise visual samples around accepted HUD events detected by local OCR."""
+    by_id = {frame.id: frame for frame in frames}
+    selected: dict[str, Frame] = {}
+    for detection in detections:
+        if detection.get("accepted") is not True:
+            continue
+        anchor = by_id.get(str(detection.get("frame_id", "")))
+        if anchor is None:
+            continue
+        for frame in select_anchor_frames(frames, anchor.seconds, count=count):
+            selected[frame.id] = frame
+    return sorted(selected.values(), key=lambda frame: frame.seconds)
+
+
 def build_hud_picks(
     frames: list[Frame], source: Path, duration: float, before: float, after: float,
     audio: bool, minimum: int = 3,
@@ -892,12 +909,27 @@ def analyze(
                 frames, source, metadata["duration"], before, after,
                 bool(metadata["audio"]), minimum,
             )
+            gameplay_frames = [
+                frame for frame in frames
+                if not is_menu_or_map_screen(frame.ocr_text)
+            ]
             if anchor:
-                # Four frames, evenly distributed around the event, fit one 2x2 sheet.
+                # Preserve timestamp-aligned Backtrack sampling.
                 qwen_frames = frames
             else:
-                gameplay_frames = [frame for frame in frames if not is_menu_or_map_screen(frame.ocr_text)]
-                qwen_frames = select_qwen_frames(gameplay_frames, interval, qwen_every)
+                periodic_frames = select_qwen_frames(
+                    gameplay_frames, interval, qwen_every
+                )
+                # OCR-confirmed HUD events are short-lived. Add frames around
+                # each accepted event so fixed-interval sampling cannot skip it.
+                ocr_anchor_frames = select_ocr_anchor_frames(
+                    gameplay_frames, detections, count=4
+                )
+                combined = {frame.id: frame for frame in periodic_frames}
+                combined.update({frame.id: frame for frame in ocr_anchor_frames})
+                qwen_frames = sorted(
+                    combined.values(), key=lambda frame: frame.seconds
+                )
             sheets = make_sheets(qwen_frames, video_dir / "sheets", gameplay_region)
             picks = list(hud_picks)
             sheet_reports = []
