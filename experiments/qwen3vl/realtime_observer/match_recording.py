@@ -275,7 +275,7 @@ def build_match_analyzer_command(
         "--model", str(model),
         "--interval", str(float(interval)),
         "--qwen-every-seconds", str(float(qwen_interval)),
-        "--gameplay-region", "full",
+        "--gameplay-region", "dmg-vertical-overlay",
         "--before", str(float(before)),
         "--after", str(float(after)),
         "--minimum-score", "3",
