@@ -173,4 +173,4 @@ Write-Host 'Instalação concluída. Atalhos criados no Ambiente de Trabalho:' -
 Write-Host ' - DMGhost Clipper'
 if (-not $SkipObserver) { Write-Host ' - DMGhost Observer'; Write-Host ' - Configurar DMGhost Observer (executar uma vez para escolher fonte OBS)' }
 Write-Host "Pasta: $InstallRoot"
-Write-Host 'Nota: instalar OBS Studio e Aitum Vertical separadamente; o Observer depende deles e da configuração WebSocket do OBS.'
+Write-Host 'Nota: o Aitum Vertical é um plugin separado e requer instalação manual; o Observer também requer a configuração WebSocket e a selecção da fonte no OBS.'
