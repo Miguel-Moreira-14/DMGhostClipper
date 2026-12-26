@@ -1127,7 +1127,8 @@ def analyze(
         "videos": video_reports,
         "qwen_failed_sheets": qwen_failed_sheets,
         "selected_highlights": [serialize(p) for p in chosen],
-        "individual_clips": individual_output,\n        "recording_destinations": recording_destinations,
+        "individual_clips": individual_output,
+        "recording_destinations": recording_destinations,
         "montage": montage, "report": str(report_path),
     }
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
