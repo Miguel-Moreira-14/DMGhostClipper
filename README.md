@@ -92,3 +92,8 @@ Os testes geram pequenos vídeos de diagnóstico em pastas temporárias; não ut
 - Não usar `--host 0.0.0.0`, túneis ou exposição pública. O projeto foi concebido para uma só instância e utilização local, sem autenticação multiutilizador.
 
 Documentação: [ambiente inicial](docs/AMBIENTE.md), [arquitetura inicial](docs/ARQUITETURA.md), [fase 2 — arquitetura e utilização](docs/FASE2.md), [testes iniciais](docs/TESTES.md), [verificação da fase 2](docs/TESTES_FASE2.md).
+
+
+## Reinstalação completa do Windows
+
+Para reconstruir o ambiente depois de uma formatação, consulta [Instalação Windows limpa](docs/INSTALACAO_WINDOWS_LIMPA.md). O instalador automatizado está em [scripts/install-clean-windows.ps1](scripts/install-clean-windows.ps1) e instala também as dependências do Realtime Observer, modelos locais e atalhos do Ambiente de Trabalho. O repositório é privado e exige autenticação GitHub. OBS Studio e Aitum Vertical continuam a exigir instalação/configuração própria.
