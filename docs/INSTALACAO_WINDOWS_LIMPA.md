@@ -5,12 +5,11 @@ Este ramo contém o instalador de recuperação para Windows 11. O repositório 
 ## Arranque após formatação
 
 1. Instala/actualiza App Installer (Microsoft Store), para disponibilizar winget.
-2. Instala GitHub CLI e Git for Windows, se ainda não estiverem disponíveis.
-3. Autentica com gh auth login --web --git-protocol https.
-4. Clona este repositório e muda para install/clean-windows-setup.
-5. Executa:
+2. Abre PowerShell e executa este bloco. Instala Git e GitHub CLI, pede autenticação no GitHub, clona o ramo certo e inicia o instalador:
 
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-clean-windows.ps1
+    winget install --id Git.Git --exact --silent --accept-package-agreements --accept-source-agreements; winget install --id GitHub.cli --exact --silent --accept-package-agreements --accept-source-agreements; $env:Path += ";$env:ProgramFiles\\Git\\cmd;$env:ProgramFiles\\GitHub CLI"; gh auth login --web --git-protocol https; if ($LASTEXITCODE -ne 0) { throw 'Autenticação GitHub falhou' }; $root="$env:USERPROFILE\\Apps\\DMGhostClipper"; gh repo clone Miguel-Moreira-14/DMGhostClipper $root; if ($LASTEXITCODE -ne 0) { throw 'Clone falhou' }; git -C $root switch install/clean-windows-setup; if ($LASTEXITCODE -ne 0) { throw 'Seleção do ramo falhou' }; & "$root\\scripts\\install-clean-windows.ps1"
+
+O repositório é privado; a autenticação web é obrigatória. O comando não inclui nem guarda tokens.
 
 O instalador instala Git, GitHub CLI, Python 3.12, Node.js LTS, FFmpeg, OBS Studio e Ollama (quando não detecta instalações existentes), cria ambientes Python isolados, instala dependências, compila o frontend, instala o Observer, obtém os modelos Gemma 3 4B, Qwen3-VL 4B e Whisper base, corre testes e cria atalhos no Ambiente de Trabalho.
 
