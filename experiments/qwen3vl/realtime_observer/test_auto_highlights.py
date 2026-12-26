@@ -6,7 +6,7 @@ from auto_highlights import (
     DEFAULT_AFTER_SECONDS, compact_retry_schema, detected_kill_count,
     hud_focus_box, merge_overlaps, is_menu_or_map_screen, clip_output_name,
     match_backtracks_to_events, select_anchor_frames,
-    select_qwen_frames, validate,
+    select_ocr_anchor_frames, select_qwen_frames, validate,
 )
 
 
@@ -106,6 +106,25 @@ class AutoHighlightsTests(unittest.TestCase):
         self.assertIn("crop=trunc(iw*0.91/2)*2:trunc(ih*0.495/2)*2", cropped)
         self.assertIn("scale=990:960", cropped)
         self.assertNotIn("crop=iw:ih/2:0:ih/2", cropped)
+
+    def test_ocr_anchor_sampling_includes_frames_around_accepted_hud_event(self):
+        frames = [
+            Frame(f"F{i + 1:04d}", float(i), Path(f"f{i + 1}.jpg"))
+            for i in range(30)
+        ]
+        detections = [{
+            "frame_id": "F0020", "time_seconds": 19.0,
+            "accepted": True, "category": "double_kill",
+        }]
+        selected = select_ocr_anchor_frames(frames, detections, count=4)
+        self.assertEqual([frame.seconds for frame in selected], [17.0, 18.0, 19.0, 20.0])
+
+    def test_ocr_anchor_sampling_ignores_rejected_detections(self):
+        detections = [{
+            "frame_id": "F0002", "time_seconds": 2.0,
+            "accepted": False, "category": "enemy_downed",
+        }]
+        self.assertEqual(select_ocr_anchor_frames(self.frames, detections), [])
 
     def test_qwen_uses_one_sample_every_four_seconds(self):
         frames = [
