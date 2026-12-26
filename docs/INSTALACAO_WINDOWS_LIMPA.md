@@ -12,11 +12,11 @@ Este ramo contém o instalador de recuperação para Windows 11. O repositório 
 
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-clean-windows.ps1
 
-O instalador instala Git, GitHub CLI, Python 3.12, Node.js LTS, FFmpeg e Ollama (quando não detecta instalações existentes), cria ambientes Python isolados, instala dependências, compila o frontend, instala o Observer, obtém os modelos Gemma 3 4B, Qwen3-VL 4B e Whisper base, corre testes e cria atalhos no Ambiente de Trabalho.
+O instalador instala Git, GitHub CLI, Python 3.12, Node.js LTS, FFmpeg, OBS Studio e Ollama (quando não detecta instalações existentes), cria ambientes Python isolados, instala dependências, compila o frontend, instala o Observer, obtém os modelos Gemma 3 4B, Qwen3-VL 4B e Whisper base, corre testes e cria atalhos no Ambiente de Trabalho.
 
 ## Componentes externos que continuam a exigir instalação/configuração
 
-- OBS Studio e Aitum Vertical são aplicações externas e não são instalados nem configurados automaticamente.
+- OBS Studio é instalado pelo instalador. O Aitum Vertical é um plugin separado: descarrega a versão compatível com a tua versão de OBS em https://github.com/Aitum/obs-vertical-canvas/releases e instala-a manualmente. Para OBS 33, confirma o pacote ZIP específico para OBS 33; a versão 1.6.9 acrescentou esse pacote.
 - O Observer necessita de activar o OBS WebSocket, definir palavra-passe e escolher a fonte de captura uma vez. Usa o atalho Configurar DMGhost Observer.
 - A instalação do OCR inglês do Windows pode exigir permissões de Administrador e componentes opcionais do Windows. O instalador não altera silenciosamente os idiomas do sistema.
 - Os modelos Ollama são descarregados para o armazenamento gerido pelo Ollama, não para o repositório.
