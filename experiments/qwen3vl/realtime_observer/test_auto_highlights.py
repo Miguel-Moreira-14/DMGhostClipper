@@ -101,6 +101,12 @@ class AutoHighlightsTests(unittest.TestCase):
         self.assertIn("scale=1080:1920", full)
         self.assertNotIn("crop=", full)
 
+    def test_dmg_vertical_overlay_filter_crops_gameplay_viewport(self):
+        cropped = build_video_filter(1.0, "dmg-vertical-overlay")
+        self.assertIn("crop=trunc(iw*0.91/2)*2:trunc(ih*0.495/2)*2", cropped)
+        self.assertIn("scale=990:960", cropped)
+        self.assertNotIn("crop=iw:ih/2:0:ih/2", cropped)
+
     def test_qwen_uses_one_sample_every_four_seconds(self):
         frames = [
             Frame(f"F{i + 1:04d}", float(i), Path(f"f{i + 1}.jpg"))
