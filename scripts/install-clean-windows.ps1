@@ -120,14 +120,15 @@ if (-not $SkipObserver) {
 
 Step 'Instalar OCR inglês do Windows para o Observer'
 $ocrName='Language.OCR~~~en-US~0.0.1.0'
-$ocr=Get-WindowsCapability -Online -Name $ocrName -ErrorAction SilentlyContinue
-if ($ocr -and $ocr.State -ne 'Installed') {
-    Write-Host 'O Windows vai pedir autorização de Administrador para adicionar o OCR inglês.'
-    $cmd="Add-WindowsCapability -Online -Name '$ocrName' | Out-Null; if ((Get-WindowsCapability -Online -Name '$ocrName').State -ne 'Installed') { exit 1 }"
-    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
-    $elevated=Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList @('-NoProfile','-EncodedCommand',$encoded)
-    if ($elevated.ExitCode -ne 0) { Write-Warning 'OCR inglês não foi instalado. O Observer poderá usar o idioma OCR disponível no Windows; a deteção HUD poderá ficar limitada.' }
-} elseif (-not $ocr) { Write-Warning 'Não foi possível consultar a capacidade OCR en-US neste Windows.' }
+$ocrCommand = "try { $cap = Get-WindowsCapability -Online -Name '$ocrName' -ErrorAction Stop; if ($cap.State -ne 'Installed') { Add-WindowsCapability -Online -Name '$ocrName' -ErrorAction Stop | Out-Null }; $final = Get-WindowsCapability -Online -Name '$ocrName' -ErrorAction Stop; if ($final.State -ne 'Installed') { exit 2 }; exit 0 } catch { Write-Error $_; exit 1 }"
+$encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($ocrCommand))
+Write-Host 'A verificar/instalar o OCR inglês numa sessão elevada do Windows...'
+$elevated=Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList @('-NoProfile','-EncodedCommand',$encoded)
+if ($elevated.ExitCode -ne 0) {
+    Write-Warning 'OCR inglês não foi instalado ou não está disponível. O Observer poderá usar o OCR já disponível no Windows; a deteção em inglês poderá ficar limitada.'
+} else {
+    Write-Host 'OCR inglês do Windows confirmado.'
+}
 
 if (-not $SkipModels) {
     Step 'Iniciar Ollama e descarregar modelos locais'
