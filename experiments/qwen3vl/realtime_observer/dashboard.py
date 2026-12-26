@@ -2801,18 +2801,18 @@ class ObserverDashboard:
     def _start_observer_process(self, payload: dict) -> None:
         password = str(payload.get("password") or "")
         source_name = str(payload.get("source_name") or "")
+        if payload.get("credential_saved"):
+            status_detail = "Credencial guardada no Windows. A iniciar Observer..."
+        elif payload.get("credential_error"):
+            status_detail = (
+                f"Não foi possível guardar a credencial: {payload.get('credential_error')}. "
+                "A iniciar Observer..."
+            )
+        else:
+            status_detail = "A iniciar Observer..."
         self._dialog_status(
             f"Fonte validada: {source_name} ({payload.get('width')}×{payload.get('height')}). "
-            (
-                "Credencial guardada no Windows. A iniciar Observer..."
-                if payload.get("credential_saved")
-                else (
-                    f"Não foi possível guardar a credencial: {payload.get('credential_error')}. "
-                    "A iniciar Observer..."
-                    if payload.get("credential_error")
-                    else "A iniciar Observer..."
-                )
-            ),
+            + status_detail,
             GREEN,
         )
         command = [
