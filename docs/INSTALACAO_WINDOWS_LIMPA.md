@@ -1,0 +1,37 @@
+# Reinstalação limpa do DMGhost Clipper
+
+Este ramo contém o instalador de recuperação para Windows 11. O repositório é privado; a autenticação GitHub é obrigatória. Não coloques tokens em comandos, ficheiros ou URLs.
+
+## Arranque após formatação
+
+1. Instala/actualiza App Installer (Microsoft Store), para disponibilizar winget.
+2. Instala GitHub CLI e Git for Windows, se ainda não estiverem disponíveis.
+3. Autentica com gh auth login --web --git-protocol https.
+4. Clona este repositório e muda para install/clean-windows-setup.
+5. Executa:
+
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-clean-windows.ps1
+
+O instalador instala Git, GitHub CLI, Python 3.12, Node.js LTS, FFmpeg e Ollama (quando não detecta instalações existentes), cria ambientes Python isolados, instala dependências, compila o frontend, instala o Observer, obtém os modelos Gemma 3 4B, Qwen3-VL 4B e Whisper base, corre testes e cria atalhos no Ambiente de Trabalho.
+
+## Componentes externos que continuam a exigir instalação/configuração
+
+- OBS Studio e Aitum Vertical são aplicações externas e não são instalados nem configurados automaticamente.
+- O Observer necessita de activar o OBS WebSocket, definir palavra-passe e escolher a fonte de captura uma vez. Usa o atalho Configurar DMGhost Observer.
+- A instalação do OCR inglês do Windows pode exigir permissões de Administrador e componentes opcionais do Windows. O instalador não altera silenciosamente os idiomas do sistema.
+- Os modelos Ollama são descarregados para o armazenamento gerido pelo Ollama, não para o repositório.
+- O repositório privado exige ligação à internet e autenticação no primeiro clone; os downloads de runtimes/pacotes/modelos também necessitam de internet.
+
+## Atalhos criados
+
+- DMGhost Clipper — abre a aplicação local em http://127.0.0.1:8765.
+- DMGhost Observer — inicia o observador; requer OBS, Aitum e configuração concluída.
+- Configurar DMGhost Observer — escolher a fonte OBS e guardar a configuração local.
+
+## Segurança e dados
+
+O instalador não apaga pastas existentes nem vídeos. Os clips, histórico e ficheiros pessoais não são versionados pelo Git. Os ambientes Python, dependências frontend, modelos e configurações locais são recriados/descarregados. Guarda separadamente qualquer configuração OBS que queiras manter; a palavra-passe WebSocket não é guardada no Git.
+
+## Limitações de validação
+
+O script tem verificações e executa testes locais, mas deve ser validado num Windows 11 limpo antes de apagar a instalação anterior. A instalação de pacotes depende dos IDs e disponibilidade actuais do winget e da compatibilidade do hardware/drivers. Não considerar a formatação autorizada apenas por o código estar no GitHub.
