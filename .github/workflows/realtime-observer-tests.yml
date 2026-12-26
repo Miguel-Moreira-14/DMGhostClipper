@@ -19,6 +19,7 @@ on:
       - "experiments/qwen3vl/windows_ocr_worker.ps1"
       - "backend/**"
       - "scripts/evaluate_reference.py"
+      - "scripts/install-clean-windows.ps1"
       - ".github/workflows/realtime-observer-tests.yml"
 
 permissions:
