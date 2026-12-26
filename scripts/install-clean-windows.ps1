@@ -46,7 +46,7 @@ Install-WingetPackage 'OBSProject.OBSStudio' 'OBS Studio'
 
 Step 'Actualizar PATH e validar ferramentas'
 $env:Path=[Environment]::GetEnvironmentVariable('Path','Machine')+';'+[Environment]::GetEnvironmentVariable('Path','User')
-$env:Path+=";$env:LOCALAPPDATA\Programs\Python\Python312;$env:LOCALAPPDATA\Programs\Python\Python312\Scripts;$env:ProgramFiles\nodejs;$env:ProgramFiles\Git\cmd;$env:ProgramFiles\Ollama"
+$env:Path+=";$env:LOCALAPPDATA\Programs\Python\Python312;$env:LOCALAPPDATA\Programs\Python\Python312\Scripts;$env:ProgramFiles\nodejs;$env:ProgramFiles\Git\cmd;$env:ProgramFiles\Ollama;$env:LOCALAPPDATA\Programs\Ollama"
 Require-Command git
 Require-Command gh
 Require-Command py
