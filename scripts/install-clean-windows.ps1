@@ -42,10 +42,11 @@ Install-WingetPackage 'Python.Python.3.12' 'Python 3.12'
 Install-WingetPackage 'OpenJS.NodeJS.LTS' 'Node.js LTS'
 Install-WingetPackage 'Gyan.FFmpeg.Shared' 'FFmpeg'
 Install-WingetPackage 'Ollama.Ollama' 'Ollama'
+Install-WingetPackage 'OBSProject.OBSStudio' 'OBS Studio'
 
 Step 'Actualizar PATH e validar ferramentas'
 $env:Path=[Environment]::GetEnvironmentVariable('Path','Machine')+';'+[Environment]::GetEnvironmentVariable('Path','User')
-$env:Path+=";$env:LOCALAPPDATA\Programs\Python\Python312;$env:LOCALAPPDATA\Programs\Python\Python312\Scripts;$env:ProgramFiles\nodejs;$env:ProgramFiles\Git\cmd"
+$env:Path+=";$env:LOCALAPPDATA\Programs\Python\Python312;$env:LOCALAPPDATA\Programs\Python\Python312\Scripts;$env:ProgramFiles\nodejs;$env:ProgramFiles\Git\cmd;$env:ProgramFiles\Ollama"
 Require-Command git
 Require-Command gh
 Require-Command py
@@ -116,6 +117,17 @@ if (-not $SkipObserver) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $observer 'install.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'A instalação/testes do Realtime Observer falharam.' }
 }
+
+Step 'Instalar OCR inglês do Windows para o Observer'
+$ocrName='Language.OCR~~~en-US~0.0.1.0'
+$ocr=Get-WindowsCapability -Online -Name $ocrName -ErrorAction SilentlyContinue
+if ($ocr -and $ocr.State -ne 'Installed') {
+    Write-Host 'O Windows vai pedir autorização de Administrador para adicionar o OCR inglês.'
+    $cmd="Add-WindowsCapability -Online -Name '$ocrName' | Out-Null; if ((Get-WindowsCapability -Online -Name '$ocrName').State -ne 'Installed') { exit 1 }"
+    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+    $elevated=Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList @('-NoProfile','-EncodedCommand',$encoded)
+    if ($elevated.ExitCode -ne 0) { Write-Warning 'OCR inglês não foi instalado. O Observer poderá usar o idioma OCR disponível no Windows; a deteção HUD poderá ficar limitada.' }
+} elseif (-not $ocr) { Write-Warning 'Não foi possível consultar a capacidade OCR en-US neste Windows.' }
 
 if (-not $SkipModels) {
     Step 'Iniciar Ollama e descarregar modelos locais'
