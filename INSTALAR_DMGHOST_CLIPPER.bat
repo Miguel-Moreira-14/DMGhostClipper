@@ -20,7 +20,9 @@ if not exist "%ROOT%\.git" (
     pause
     exit /b 1
   )
-  gh repo clone Miguel-Moreira-14/DMGhostClipper "%ROOT%" -- --branch install/clean-windows-setup --single-branch
+  gh repo clone Miguel-Moreira-14/DMGhostClipper "%ROOT%"
+  if errorlevel 1 exit /b 1
+  git -C "%ROOT%" switch install/clean-windows-setup
   if errorlevel 1 exit /b 1
 ) else (
   git -C "%ROOT%" status --porcelain
