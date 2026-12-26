@@ -255,3 +255,8 @@ Os banners HUD `DOUBLE KILL`, `TRIPLE KILL`, `QUAD KILL`, `FURY KILL` e `MULTI/P
 As eliminações ficam em `events.jsonl`, as sequências completas em `sequences.jsonl` e o estado de clips individuais em `clips.jsonl`. Um clip de sequência nunca duplica as kills filhas como clips separados. A assinatura de cada evento é o número ordinal do HUD. Repetições OCR do mesmo ordinal, ou ordinais inferiores já ultrapassados, são ignorados para impedir duplicações. O histórico ordinal é reiniciado quando começa uma nova partida ou quando a fonte/modo de observação é reiniciado.
 
 A janela de 10 segundos é medida entre os instantes da primeira deteção de cada contador ordinal, não pela duração total da notificação nem pelo tempo total da sequência. Em Media Source usa-se a posição `mediaCursor`; numa fonte de captura usa-se o relógio monotónico do Observer. O Qwen não é usado como fallback para promover texto genérico a eliminação.
+
+
+## Perfil de análise para overlay vertical DMGhostPT
+
+Quando a gravação Aitum Backtrack contém a composição vertical completa (webcam/logótipo em cima e jogo na moldura inferior), o analisador usa o perfil `dmg-vertical-overlay`. Este perfil recorta apenas a janela de gameplay para OCR e Qwen, excluindo o painel superior e a moldura exterior. A gravação original e os clips pedidos ao Aitum mantêm a composição completa. As coordenadas são um perfil inicial para o layout DMGhostPT 9:16; confirma visualmente os fotogramas extraídos antes de considerar a deteção validada. Para uma fonte OBS que contenha apenas o jogo, usa `full` ou o perfil adequado à fonte.
