@@ -120,7 +120,20 @@ if (-not $SkipObserver) {
 
 Step 'Instalar OCR inglês do Windows para o Observer'
 $ocrName='Language.OCR~~~en-US~0.0.1.0'
-$ocrCommand = "try { $cap = Get-WindowsCapability -Online -Name '$ocrName' -ErrorAction Stop; if ($cap.State -ne 'Installed') { Add-WindowsCapability -Online -Name '$ocrName' -ErrorAction Stop | Out-Null }; $final = Get-WindowsCapability -Online -Name '$ocrName' -ErrorAction Stop; if ($final.State -ne 'Installed') { exit 2 }; exit 0 } catch { Write-Error $_; exit 1 }"
+$ocrCommand = @'
+try {
+    $cap = Get-WindowsCapability -Online -Name 'Language.OCR~~~en-US~0.0.1.0' -ErrorAction Stop
+    if ($cap.State -ne 'Installed') {
+        Add-WindowsCapability -Online -Name 'Language.OCR~~~en-US~0.0.1.0' -ErrorAction Stop | Out-Null
+    }
+    $final = Get-WindowsCapability -Online -Name 'Language.OCR~~~en-US~0.0.1.0' -ErrorAction Stop
+    if ($final.State -ne 'Installed') { exit 2 }
+    exit 0
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}
+'@
 $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($ocrCommand))
 Write-Host 'A verificar/instalar o OCR inglês numa sessão elevada do Windows...'
 $elevated=Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList @('-NoProfile','-EncodedCommand',$encoded)
