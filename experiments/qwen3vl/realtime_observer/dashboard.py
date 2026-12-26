@@ -19,6 +19,9 @@ from pathlib import Path
 
 from PIL import Image, ImageTk
 
+import ctypes
+from ctypes import wintypes
+
 from obs_ws import ObsWebSocket
 from match_recording import build_match_analyzer_command, run_match_analyzer
 
@@ -88,6 +91,95 @@ CLIP_CATEGORY_LABELS = {
 }
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".m4v", ".ts", ".avi"}
 MAX_RECENT_CLIPS = 12
+
+
+OBS_CREDENTIAL_TARGET = "DMGhostClipperObserver/OBS WebSocket"
+CRED_TYPE_GENERIC = 1
+CRED_PERSIST_LOCAL_MACHINE = 2
+
+
+class _CredentialW(ctypes.Structure):
+    _fields_ = [
+        ("Flags", wintypes.DWORD),
+        ("Type", wintypes.DWORD),
+        ("TargetName", wintypes.LPWSTR),
+        ("Comment", wintypes.LPWSTR),
+        ("LastWritten", wintypes.FILETIME),
+        ("CredentialBlobSize", wintypes.DWORD),
+        ("CredentialBlob", ctypes.POINTER(ctypes.c_ubyte)),
+        ("Persist", wintypes.DWORD),
+        ("AttributeCount", wintypes.DWORD),
+        ("Attributes", ctypes.c_void_p),
+        ("TargetAlias", wintypes.LPWSTR),
+        ("UserName", wintypes.LPWSTR),
+    ]
+
+
+def read_obs_password() -> str | None:
+    """Read the OBS WebSocket password from the current Windows user's Credential Manager."""
+    if sys.platform != "win32":
+        raise RuntimeError("O armazenamento de credenciais só está disponível no Windows.")
+    advapi32 = ctypes.WinDLL("Advapi32.dll", use_last_error=True)
+    advapi32.CredReadW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+        ctypes.POINTER(ctypes.POINTER(_CredentialW)),
+    ]
+    advapi32.CredReadW.restype = wintypes.BOOL
+    advapi32.CredFree.argtypes = [ctypes.c_void_p]
+    credential = ctypes.POINTER(_CredentialW)()
+    if not advapi32.CredReadW(
+        OBS_CREDENTIAL_TARGET, CRED_TYPE_GENERIC, 0, ctypes.byref(credential)
+    ):
+        error = ctypes.get_last_error()
+        if error == 1168:  # ERROR_NOT_FOUND
+            return None
+        raise ctypes.WinError(error)
+    try:
+        blob = ctypes.string_at(
+            credential.contents.CredentialBlob,
+            credential.contents.CredentialBlobSize,
+        )
+        return blob.decode("utf-8")
+    finally:
+        advapi32.CredFree(credential)
+
+
+def write_obs_password(password: str) -> None:
+    """Store the OBS WebSocket password in Windows Credential Manager."""
+    if sys.platform != "win32":
+        raise RuntimeError("O armazenamento de credenciais só está disponível no Windows.")
+    raw = password.encode("utf-8")
+    if len(raw) > 2560:
+        raise ValueError("A palavra-passe excede o limite do Gestor de Credenciais.")
+    blob = ctypes.create_string_buffer(raw)
+    credential = _CredentialW()
+    credential.Type = CRED_TYPE_GENERIC
+    credential.TargetName = OBS_CREDENTIAL_TARGET
+    credential.CredentialBlobSize = len(raw)
+    credential.CredentialBlob = ctypes.cast(
+        blob, ctypes.POINTER(ctypes.c_ubyte)
+    )
+    credential.Persist = CRED_PERSIST_LOCAL_MACHINE
+    credential.UserName = "OBS WebSocket"
+    advapi32 = ctypes.WinDLL("Advapi32.dll", use_last_error=True)
+    advapi32.CredWriteW.argtypes = [ctypes.POINTER(_CredentialW), wintypes.DWORD]
+    advapi32.CredWriteW.restype = wintypes.BOOL
+    if not advapi32.CredWriteW(ctypes.byref(credential), 0):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
+def delete_obs_password() -> None:
+    """Remove the saved OBS WebSocket password from Windows Credential Manager."""
+    if sys.platform != "win32":
+        raise RuntimeError("O armazenamento de credenciais só está disponível no Windows.")
+    advapi32 = ctypes.WinDLL("Advapi32.dll", use_last_error=True)
+    advapi32.CredDeleteW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD]
+    advapi32.CredDeleteW.restype = wintypes.BOOL
+    if not advapi32.CredDeleteW(OBS_CREDENTIAL_TARGET, CRED_TYPE_GENERIC, 0):
+        error = ctypes.get_last_error()
+        if error != 1168:  # Missing credential is already the desired state.
+            raise ctypes.WinError(error)
+
 
 
 VIDEO_SOURCE_KIND_LABELS = {
@@ -322,6 +414,7 @@ class ObserverDashboard:
         self.reader_thread: threading.Thread | None = None
         self.dialog: tk.Toplevel | None = None
         self.password_entry: tk.Entry | None = None
+        self.remember_password_var = tk.BooleanVar(value=True)
         self.dialog_message: tk.Label | None = None
         self.load_sources_button: tk.Button | None = None
         self.start_button: tk.Button | None = None
@@ -2335,7 +2428,7 @@ class ObserverDashboard:
         dialog.title("Ligar ao OBS")
         dialog.configure(bg=PANEL)
         dialog.resizable(False, False)
-        dialog.geometry("560x470")
+        dialog.geometry("560x510")
         # The main root stays withdrawn until OBS is ready. On Windows,
         # making this dialog transient for a withdrawn owner can hide it.
         dialog.protocol("WM_DELETE_WINDOW", self.close)
@@ -2365,6 +2458,20 @@ class ObserverDashboard:
         )
         self.password_entry.pack(fill="x", ipady=11)
         self.password_entry.bind("<Return>", lambda _event: self._load_obs_sources())
+
+        self.remember_password_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(
+            body,
+            text="Guardar palavra-passe no Gestor de Credenciais do Windows",
+            variable=self.remember_password_var,
+            bg=PANEL,
+            fg=MUTED,
+            activebackground=PANEL,
+            activeforeground=TEXT,
+            selectcolor="#0A1423",
+            font=("Segoe UI", 8),
+            cursor="hand2",
+        ).pack(anchor="w", pady=(8, 2))
 
         self.load_sources_button = tk.Button(
             body,
@@ -2411,7 +2518,7 @@ class ObserverDashboard:
 
         self.dialog_message = self._label(
             body,
-            "A password não é guardada. A fonte escolhida fica memorizada para a próxima sessão.",
+            "A palavra-passe pode ser guardada de forma protegida pelo Windows. A fonte escolhida fica memorizada.",
             8,
             MUTED,
             wraplength=480,
@@ -2438,7 +2545,20 @@ class ObserverDashboard:
         dialog.update_idletasks()
         dialog.lift()
         dialog.grab_set()
-        self.password_entry.focus_set()
+        saved_password = read_obs_password()
+        if saved_password:
+            self.password_entry.insert(0, saved_password)
+            self._dialog_status(
+                "Credencial recuperada do Windows. A carregar as fontes do OBS...",
+                GREEN,
+            )
+            dialog.after(150, self._load_obs_sources)
+        else:
+            self._dialog_status(
+                "Introduz a palavra-passe. Podes guardá-la de forma protegida no Windows.",
+                MUTED,
+            )
+            self.password_entry.focus_set()
 
     def _dialog_status(self, text: str, color: str = MUTED) -> None:
         if self.dialog_message is not None and self.dialog_message.winfo_exists():
@@ -2605,7 +2725,9 @@ class ObserverDashboard:
             GREEN,
         )
 
-    def _validate_source_and_start(self, url: str, password: str, source_name: str) -> None:
+    def _validate_source_and_start(
+        self, url: str, password: str, source_name: str, remember_password: bool
+    ) -> None:
         try:
             with ObsWebSocket(url, password, timeout=10) as obs:
                 inputs = obs.get_inputs()
@@ -2619,7 +2741,19 @@ class ObserverDashboard:
                 if dimensions[0] < 2 or dimensions[1] < 2:
                     raise RuntimeError("O OBS devolveu uma imagem sem dimensões válidas.")
             save_selected_source(CONFIG, source_name)
+            credential_saved = False
+            credential_error = ""
+            try:
+                if remember_password:
+                    write_obs_password(password)
+                    credential_saved = True
+                else:
+                    delete_obs_password()
+            except Exception as exc:
+                credential_error = str(exc)
             self.messages.put(("source_validated", {
+                "credential_saved": credential_saved,
+                "credential_error": credential_error,
                 "password": password,
                 "source_name": source_name,
                 "width": dimensions[0],
@@ -2659,7 +2793,7 @@ class ObserverDashboard:
         self._dialog_status(f"A testar a imagem de '{source_name}' antes de iniciar...", AMBER)
         threading.Thread(
             target=self._validate_source_and_start,
-            args=(url, password, source_name),
+            args=(url, password, source_name, bool(self.remember_password_var.get())),
             daemon=True,
             name="obs-source-validation",
         ).start()
@@ -2669,7 +2803,11 @@ class ObserverDashboard:
         source_name = str(payload.get("source_name") or "")
         self._dialog_status(
             f"Fonte validada: {source_name} ({payload.get('width')}×{payload.get('height')}). "
-            "A iniciar Observer...",
+            (
+                "Credencial guardada no Windows. A iniciar Observer..."
+                if payload.get("credential_saved")
+                else "A iniciar Observer..."
+            ),
             GREEN,
         )
         command = [
