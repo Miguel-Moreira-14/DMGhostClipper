@@ -844,6 +844,42 @@ def make_individual_clips(
     return outputs
 
 
+def allocate_recording_folder(source: Path, output_root: Path) -> tuple[Path, bool]:
+    """Return the persistent destination for one source recording.
+
+    Aitum Backtracks are grouped by their recording date. Full recordings get
+    a unique sequential Jogo folder and an untouched Original copy.
+    """
+    if source.name.casefold().startswith("backtrack"):
+        recorded_at = parse_backtrack_time(source)
+        if recorded_at is None:
+            recorded_at = datetime.fromtimestamp(source.stat().st_mtime)
+        destination = output_root / "Backtrack" / recorded_at.strftime("%Y-%m-%d")
+        destination.mkdir(parents=True, exist_ok=True)
+        return destination, True
+
+    games_root = output_root / "Jogos"
+    games_root.mkdir(parents=True, exist_ok=True)
+    numbers = []
+    for child in games_root.iterdir():
+        if child.is_dir() and child.name.startswith("Jogo "):
+            suffix = child.name[5:]
+            if suffix.isdigit():
+                numbers.append(int(suffix))
+    number = max(numbers, default=0) + 1
+    while True:
+        game_dir = games_root / f"Jogo {number}"
+        try:
+            game_dir.mkdir()
+            break
+        except FileExistsError:
+            number += 1
+    original = game_dir / f"Original{source.suffix.lower()}"
+    shutil.copy2(source, original)
+    (game_dir / "Clips").mkdir()
+    return game_dir / "Clips", False
+
+
 def serialize(p: Pick) -> dict[str, Any]:
     return {"source": str(p.source), "frame_id": p.frame_id, "time_seconds": p.seconds,
             "category": p.category, "score": p.score, "reason": p.reason,
@@ -1053,10 +1089,22 @@ def analyze(
         montage_path = output_dir / f"DMGhostPT_Highlights_{stamp}.mp4"
         make_montage(ffmpeg, chosen, montage_path, run_dir / "montage.log")
         montage = str(montage_path)
-    individual_output = (
-        make_individual_clips(ffmpeg, chosen, run_dir / "clips", run_dir / "clip-logs")
-        if chosen and individual_clips else []
-    )
+    individual_output: list[str] = []
+    recording_destinations: dict[str, str] = {}
+    if individual_clips:
+        destinations: dict[Path, Path] = {}
+        for source in files:
+            destination, is_backtrack = allocate_recording_folder(source, output_dir)
+            destinations[source] = destination
+            recording_destinations[str(source)] = str(destination.parent if not is_backtrack else destination)
+        for source in files:
+            source_picks = [pick for pick in chosen if pick.source == source]
+            if source_picks:
+                destination = destinations[source]
+                log_dir = run_dir / "clip-logs" / source.stem
+                individual_output.extend(
+                    make_individual_clips(ffmpeg, source_picks, destination, log_dir)
+                )
     report_path = run_dir / "report.json"
     qwen_failed_sheets = sum(
         1 for video in video_reports
@@ -1079,7 +1127,7 @@ def analyze(
         "videos": video_reports,
         "qwen_failed_sheets": qwen_failed_sheets,
         "selected_highlights": [serialize(p) for p in chosen],
-        "individual_clips": individual_output,
+        "individual_clips": individual_output,\n        "recording_destinations": recording_destinations,
         "montage": montage, "report": str(report_path),
     }
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
