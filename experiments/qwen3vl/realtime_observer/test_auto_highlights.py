@@ -7,6 +7,7 @@ from auto_highlights import (
     hud_focus_box, merge_overlaps, is_menu_or_map_screen, clip_output_name,
     match_backtracks_to_events, select_anchor_frames,
     select_ocr_anchor_frames, select_qwen_frames, validate,
+    allocate_recording_folder,
 )
 
 
@@ -317,6 +318,65 @@ class AutoHighlightsTests(unittest.TestCase):
         first = Pick(self.source, "F0002", 10, "elimination", 3, "Kill", "HUD", 4, 16, True)
         other = Pick(Path("D:/OBS/other.mp4"), "F0003", 12, "double_kill", 4, "Double Kill", "HUD", 6, 18, True)
         self.assertEqual(len(merge_overlaps([first, other])), 2)
+
+
+class RecordingFolderTests(unittest.TestCase):
+    def test_backtracks_are_grouped_by_recording_date(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            first = root / "Backtrack 2026-12-26 14-30-00.mp4"
+            second = root / "Backtrack 2026-12-26 18-45-00.mp4"
+            first.touch()
+            second.touch()
+
+            first_dir, first_is_backtrack = allocate_recording_folder(first, root / "Output")
+            second_dir, second_is_backtrack = allocate_recording_folder(second, root / "Output")
+
+            self.assertTrue(first_is_backtrack)
+            self.assertTrue(second_is_backtrack)
+            self.assertEqual(first_dir, second_dir)
+            self.assertEqual(first_dir, root / "Output" / "Backtrack" / "2026-12-26")
+
+    def test_full_recordings_get_sequential_game_folders_and_preserve_originals(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            output = root / "Output"
+            first = root / "match-one.mkv"
+            second = root / "match-two.mp4"
+            first.write_bytes(b"original recording one")
+            second.write_bytes(b"original recording two")
+
+            first_clips, first_is_backtrack = allocate_recording_folder(first, output)
+            second_clips, second_is_backtrack = allocate_recording_folder(second, output)
+
+            self.assertFalse(first_is_backtrack)
+            self.assertFalse(second_is_backtrack)
+            self.assertEqual(first_clips, output / "Jogos" / "Jogo 1" / "Clips")
+            self.assertEqual(second_clips, output / "Jogos" / "Jogo 2" / "Clips")
+            self.assertEqual((output / "Jogos" / "Jogo 1" / "Original.mkv").read_bytes(),
+                             b"original recording one")
+            self.assertEqual((output / "Jogos" / "Jogo 2" / "Original.mp4").read_bytes(),
+                             b"original recording two")
+
+    def test_full_recording_numbering_continues_after_existing_game_folder(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            output = root / "Output"
+            existing = output / "Jogos" / "Jogo 7"
+            existing.mkdir(parents=True)
+            source = root / "match.mkv"
+            source.write_bytes(b"recording")
+
+            clips_dir, is_backtrack = allocate_recording_folder(source, output)
+
+            self.assertFalse(is_backtrack)
+            self.assertEqual(clips_dir, output / "Jogos" / "Jogo 8" / "Clips")
 
 
 if __name__ == "__main__":
