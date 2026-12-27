@@ -20,10 +20,25 @@ function Check-Exit([string]$step) {
 }
 function Get-VerifiedFile($url,$file,$hash) {
     if ((Test-Path -LiteralPath $file) -and (Get-FileHash -LiteralPath $file).Hash -eq $hash) { return }
-    $tmp = "$file.$([guid]::NewGuid()).part"
-    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tmp -TimeoutSec 600
-    if ((Get-FileHash -LiteralPath $tmp).Hash -ne $hash) { throw "Download invalido. Verifica a origem de $file." }
-    Move-Item -LiteralPath $tmp -Destination $file -Force
+    foreach ($address in @($url)) {
+        $tmp = "$file.$([guid]::NewGuid()).part"
+        Write-Host "A transferir $([IO.Path]::GetFileName($file)) de $(([uri]$address).Host)..."
+        try {
+            $curl = "$env:SystemRoot\System32\curl.exe"
+            if (Test-Path -LiteralPath $curl) {
+                & $curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --speed-limit 1024 --speed-time 30 --max-time 900 --retry 1 --output $tmp $address
+                Check-Exit 'Transferencia'
+            } else {
+                Invoke-WebRequest -UseBasicParsing -Uri $address -OutFile $tmp -TimeoutSec 300
+            }
+            if ((Get-FileHash -LiteralPath $tmp).Hash -ne $hash) { throw 'SHA-256 inesperado.' }
+            Move-Item -LiteralPath $tmp -Destination $file -Force
+            return
+        } catch {
+            Write-Warning $_.Exception.Message
+        }
+    }
+    throw "Nao foi possivel obter e verificar $file. Repete a instalacao."
 }
 $marker = Join-Path $Root '.dmghost-install'
 if ((Test-Path -LiteralPath $marker) -and ((Get-Content -LiteralPath $marker -Raw).Trim() -ne 'DMGhostPT-1')) { throw 'Marca de instalacao desconhecida.' }
@@ -66,7 +81,7 @@ if (!$base) {
 }
 Write-Host '[2/5] FFmpeg e FFprobe privados do Clipper'
 $archive = Join-Path $cache 'ffmpeg.zip'
-Get-VerifiedFile 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip' $archive 'B9BBBB3ACECE000CBEEC994F856649354E52C773807841E78908374B24D658FD'
+Get-VerifiedFile @('https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip','https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip') $archive 'B9BBBB3ACECE000CBEEC994F856649354E52C773807841E78908374B24D658FD'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead($archive)
 try {
