@@ -1,0 +1,22 @@
+diff --git a/experiments/qwen3vl/realtime_observer/test_match_recording.py b/experiments/qwen3vl/realtime_observer/test_match_recording.py
+index 393b47f..f03f0be 100644
+--- a/experiments/qwen3vl/realtime_observer/test_match_recording.py
++++ b/experiments/qwen3vl/realtime_observer/test_match_recording.py
+@@ -173,7 +173,7 @@ class MatchRecordingHelpersTests(unittest.TestCase):
+             )
+         self.assertEqual(files, [new_file.resolve()])
+ 
+-    def test_analyzer_command_uses_full_vertical_frame_and_individual_clips(self):
++    def test_analyzer_command_uses_dmg_vertical_overlay_and_individual_clips(self):
+         with tempfile.TemporaryDirectory() as folder:
+             root = Path(folder)
+             video = root / "match.mkv"
+@@ -183,7 +183,7 @@ class MatchRecordingHelpersTests(unittest.TestCase):
+                 root / "Highlights", "qwen3-vl:4b-instruct",
+             )
+         self.assertIn("--gameplay-region", command)
+-        self.assertEqual(command[command.index("--gameplay-region") + 1], "full")
++        self.assertEqual(command[command.index("--gameplay-region") + 1], "dmg-vertical-overlay")
+         self.assertIn("--individual-clips", command)
+         self.assertIn("--no-montage", command)
+         self.assertIn(str(video.resolve()), command)
